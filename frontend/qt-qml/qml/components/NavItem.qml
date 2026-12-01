@@ -10,7 +10,7 @@ Button {
     property bool compact: false
 
     hoverEnabled: true
-    implicitHeight: Theme.controlMinHeight
+    implicitHeight: Math.max(36, Theme.controlMinHeight)
     leftPadding: Theme.spaceMd
     rightPadding: Theme.spaceMd
     font.family: Theme.fontFamily
@@ -22,7 +22,7 @@ Button {
     Accessible.selected: item.current
 
     contentItem: RowLayout {
-        spacing: Theme.spaceMd
+        spacing: 10
         Glyph {
             visible: item.iconKind !== ""
             Layout.preferredWidth: 20
@@ -55,15 +55,15 @@ Button {
             x: 0
             anchors.verticalCenter: parent.verticalCenter
             width: 3
-            height: 20
+            height: 16
             radius: 1.5
             color: Theme.accentPrimary
             visible: item.current
         }
         Rectangle {
             anchors.fill: parent
-            anchors.margins: -4
-            radius: bg.radius + 4
+            anchors.margins: -2
+            radius: bg.radius + 2
             color: "transparent"
             border.color: Theme.accentPrimary
             border.width: 2

@@ -442,7 +442,7 @@ descriptor 的 `source`、`extensionId` 或 `generation` 变化会重建根对�
 
 | 实现位置 | 当前职责 | 后续重点 |
 | --- | --- | --- |
-| [`Main.qml`](../frontend/qt-qml/qml/Main.qml) | 混合了窗口、导航、对话框、默认界面和 `shell` 插槽 | 按 §7 拆分 |
+| [`Main.qml`](../frontend/qt-qml/qml/Main.qml) | 窗口、导航、对话框与 `shell` 插槽；默认布局由 `shell/AppShell.qml` 装配 | 完整模板抽取仍按 §7 迁移 |
 | [`ExtensionApi.qml`](../frontend/qt-qml/qml/sdk/ExtensionApi.qml) | 主题与界面扩展的 QML 入口 | 收窄 `window`；明确 `call` 的适用范围 |
 | [`extension_view.cpp`](../frontend/qt-qml/src/extensions/extension_view.cpp) | 独立引擎、上下文注入、视图生命周期、`focusSearch` 转交 | 统一内置资源加载 |
 | [`ThemeSlot.qml`](../frontend/qt-qml/qml/components/ThemeSlot.qml) | 主题入口与回退入口的两级加载和错误展示 | — |

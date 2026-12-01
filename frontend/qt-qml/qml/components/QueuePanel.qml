@@ -165,7 +165,7 @@ Item {
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 5
-                Label { Layout.fillWidth: true; text: root.selectedPlaylist ? root.selectedPlaylist.name : i18n.text("queue", i18n.language); font.pixelSize: root.compact ? 20 : Theme.fontTitle; font.weight: Font.DemiBold; color: Theme.textPrimary; elide: Text.ElideRight; textFormat: Text.PlainText }
+                Label { Layout.fillWidth: true; text: root.selectedPlaylist ? root.selectedPlaylist.name : i18n.text("queue", i18n.language); font.pixelSize: root.compact ? Theme.fontDialogTitle : Theme.fontTitle; font.weight: Font.DemiBold; color: Theme.textPrimary; elide: Text.ElideRight; textFormat: Text.PlainText }
                 Label { text: i18n.countText("tracks", root.sourceItems.length, i18n.language); font.pixelSize: Theme.fontCaption; color: Theme.textMuted }
             }
             TextButton { visible: Boolean(root.currentPlaylist); text: i18n.text("play_all", i18n.language); enabled: root.visibleItems.length > 0 && root.connected; onClicked: root.playAll() }

@@ -156,7 +156,7 @@
     "fontTitle": {
       "type": "int",
       "group": "shared",
-      "default": 24,
+      "default": 26,
       "min": 1,
       "max": 1024
     },
@@ -170,7 +170,7 @@
     "fontDialogTitle": {
       "type": "int",
       "group": "shared",
-      "default": 18,
+      "default": 17,
       "min": 1,
       "max": 1024
     },
@@ -275,21 +275,21 @@
     "radiusSm": {
       "type": "int",
       "group": "shared",
-      "default": 8,
+      "default": 4,
       "min": 0,
       "max": 1024
     },
     "radiusMd": {
       "type": "int",
       "group": "shared",
-      "default": 12,
+      "default": 6,
       "min": 0,
       "max": 1024
     },
     "radiusLg": {
       "type": "int",
       "group": "shared",
-      "default": 16,
+      "default": 8,
       "min": 0,
       "max": 1024
     },
@@ -303,49 +303,49 @@
     "sidebarWidthWide": {
       "type": "int",
       "group": "layout",
-      "default": 220,
+      "default": 216,
       "min": 1,
       "max": 1024
     },
     "sidebarWidthCompact": {
       "type": "int",
       "group": "layout",
-      "default": 180,
+      "default": 184,
       "min": 1,
       "max": 1024
     },
     "bottomBarHeight": {
       "type": "int",
       "group": "layout",
-      "default": 96,
+      "default": 88,
       "min": 1,
       "max": 1024
     },
     "songRowHeight": {
       "type": "int",
       "group": "layout",
-      "default": 60,
+      "default": 48,
       "min": 1,
       "max": 1024
     },
     "songThumbnailSize": {
       "type": "int",
       "group": "layout",
-      "default": 40,
+      "default": 32,
       "min": 1,
       "max": 1024
     },
     "controlMinHeight": {
       "type": "int",
       "group": "layout",
-      "default": 40,
+      "default": 36,
       "min": 1,
       "max": 1024
     },
     "iconButtonSize": {
       "type": "int",
       "group": "layout",
-      "default": 40,
+      "default": 36,
       "min": 1,
       "max": 1024
     },
@@ -448,6 +448,83 @@
     "statusInfo": "#325D99"
   },
   "themes": [
+    {
+      "id": "builtin/neutral",
+      "title": {
+        "zh": "简约灰",
+        "en": "Neutral"
+      },
+      "author": "NekoTune",
+      "schemaVersion": 1,
+      "tokens": {
+        "glowOpacity": 0,
+        "fontFamily": "sans-serif"
+      },
+      "variants": {
+        "dark": {
+          "tokens": {
+            "bgCanvas": "#202124",
+            "bgSidebar": "#191A1D",
+            "bgSurface": "#26272B",
+            "bgRaised": "#303136",
+            "bgHover": "#34353B",
+            "bgSelected": "#393448",
+            "bgCard": "#26272B",
+            "borderSubtle": "#3C3D43",
+            "borderControl": "#81828D",
+            "textPrimary": "#F0F0F3",
+            "textSecondary": "#D1D1D8",
+            "textMuted": "#A6A7B2",
+            "textDisabled": "#757680",
+            "textOnAccent": "#201B2B",
+            "accentPrimary": "#C4B5EF",
+            "accentHover": "#D4C8F7",
+            "accentPressed": "#B4A0E5",
+            "accentSecondary": "#BCB6CC",
+            "bgCanvasTop": "#202124",
+            "bgElevated": "#303136",
+            "accentGlow": "#C4B5EF",
+            "roseGlow": "#BCB6CC",
+            "statusSuccess": "#9CD5B3",
+            "statusWarning": "#EBC680",
+            "statusError": "#FFAAA5",
+            "statusErrorBg": "#3A282B",
+            "statusInfo": "#B5C6EB"
+          }
+        },
+        "light": {
+          "tokens": {
+            "bgCanvas": "#FAFAFB",
+            "bgSidebar": "#F0F0F3",
+            "bgSurface": "#FFFFFF",
+            "bgRaised": "#FFFFFF",
+            "bgHover": "#E9E9EF",
+            "bgSelected": "#EBE5F7",
+            "bgCard": "#FFFFFF",
+            "borderSubtle": "#DDDDE4",
+            "borderControl": "#84848F",
+            "textPrimary": "#24242B",
+            "textSecondary": "#4F4F5C",
+            "textMuted": "#686875",
+            "textDisabled": "#9898A3",
+            "textOnAccent": "#FFFFFF",
+            "accentPrimary": "#68509A",
+            "accentHover": "#594185",
+            "accentPressed": "#49336F",
+            "accentSecondary": "#78658F",
+            "bgCanvasTop": "#FAFAFB",
+            "bgElevated": "#FFFFFF",
+            "accentGlow": "#68509A",
+            "roseGlow": "#78658F",
+            "statusSuccess": "#267144",
+            "statusWarning": "#886000",
+            "statusError": "#B43535",
+            "statusErrorBg": "#FCEDEE",
+            "statusInfo": "#395D94"
+          }
+        }
+      }
+    },
     {
       "id": "builtin/yozakura",
       "title": {

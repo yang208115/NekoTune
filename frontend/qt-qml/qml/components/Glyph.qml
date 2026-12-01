@@ -26,7 +26,11 @@ Canvas {
         const h = height
         const k = glyph.kind
 
-        if (k === "mini" || k === "expand") {
+        if (k === "history") {
+            ctx.beginPath(); ctx.arc(w * .5, h * .5, w * .33, 0, Math.PI * 2); ctx.stroke()
+            ctx.beginPath(); ctx.moveTo(w * .5, h * .28); ctx.lineTo(w * .5, h * .5)
+            ctx.lineTo(w * .66, h * .59); ctx.stroke()
+        } else if (k === "mini" || k === "expand") {
             ctx.strokeRect(w * .16, h * .2, w * .68, h * .6)
             if (k === "mini") ctx.fillRect(w * .48, h * .48, w * .28, h * .23)
             else {

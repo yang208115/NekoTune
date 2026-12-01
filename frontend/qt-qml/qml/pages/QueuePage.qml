@@ -21,7 +21,7 @@ Item {
         currentPlaylist: page.shell.currentPlaylist
         objectName: "queuePanel"
         anchors.fill: parent
-        anchors.margins: 20
+        anchors.margins: 24
         playlistController: page.controllers.playlists
         storage: page.controllers.storage || null
         queueController: page.controllers.queue

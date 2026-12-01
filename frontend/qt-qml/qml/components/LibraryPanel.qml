@@ -14,6 +14,7 @@ Item {
     id: root
     required property var controller
     property var storage: null
+    property bool externalSearch: false
     property var exportingIds: []
     FolderDialog {
         id: exportFolder
@@ -157,23 +158,32 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             spacing: Theme.spaceLg
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: Theme.spaceXs
-                Label { Layout.fillWidth: true; text: root.controller.selectedAlbumId ? root.controller.selectedAlbum.title || i18n.text("library_unknown_album", i18n.language) : i18n.text("local_music", i18n.language); textFormat: Text.PlainText; elide: Text.ElideRight; color: Theme.textPrimary; font.pixelSize: Theme.fontTitle; font.weight: Font.DemiBold }
-                Label { Layout.fillWidth: true; text: i18n.countText("tracks", root.filteredSongs.length, i18n.language); color: Theme.textMuted; font.pixelSize: Theme.fontBodySecondary }
+            PageHeading {
+                Layout.fillWidth: true; Layout.minimumWidth: 0
+                title: root.controller.selectedAlbumId ? root.controller.selectedAlbum.title || i18n.text("library_unknown_album", i18n.language) : i18n.text("local_music", i18n.language)
+                subtitle: i18n.countText("tracks", root.filteredSongs.length, i18n.language)
             }
             TextButton { objectName: "libraryAlbumsBack"; visible: Boolean(root.controller.selectedAlbumId); text: i18n.text("library_all_albums", i18n.language); subtle: true; onClicked: root.controller.closeAlbum() }
-            ChoiceField {
-                objectName: "libraryViewPicker"
-                Layout.preferredWidth: 140
-                model: [i18n.text("library_songs_view", i18n.language), i18n.text("library_albums_view", i18n.language)]
-                currentIndex: root.controller.albumView ? 1 : 0
-                onActivated: root.controller.albumView = currentIndex === 1
-                Accessible.name: i18n.text("library_view", i18n.language)
-            }
             TextButton { objectName: "playFilteredButton"; text: i18n.text("play_all", i18n.language); enabled: root.playableCount > 0 && root.connected; onClicked: root.requestPlay(0) }
             TextButton { text: i18n.text("import_music", i18n.language); subtle: true; enabled: root.connected; onClicked: root.importRequested() }
+        }
+        RowLayout {
+            Layout.fillWidth: true; spacing: 4
+            TextButton {
+                objectName: "librarySongsTab"
+                text: i18n.text("library_songs_view", i18n.language)
+                subtle: root.controller.albumView
+                onClicked: root.controller.albumView = false
+                Accessible.selected: !root.controller.albumView
+            }
+            TextButton {
+                objectName: "libraryAlbumsTab"
+                text: i18n.text("library_albums_view", i18n.language)
+                subtle: !root.controller.albumView
+                onClicked: root.controller.albumView = true
+                Accessible.selected: root.controller.albumView
+            }
+            Item { Layout.fillWidth: true }
         }
         RowLayout {
             Layout.fillWidth: true
@@ -181,6 +191,7 @@ Item {
             TextButton {
                 objectName: "libraryExportSelected"
                 text: i18n.text("storage_export", i18n.language)
+                subtle: true
                 visible: root.storage !== null
                 enabled: root.connected && root.selectedSongIds.length > 0 && root.storage && !root.storage.busy
                 onClicked: { root.exportingIds = root.selectedSongIds.slice(); exportFolder.open() }
@@ -188,6 +199,7 @@ Item {
             InputField {
                 id: search
                 objectName: "librarySearchField"
+                visible: !root.externalSearch
                 Layout.fillWidth: true
                 Layout.maximumWidth: 360
                 placeholderText: i18n.text("local_search_hint", i18n.language)
@@ -301,6 +313,20 @@ Item {
             translator: i18n
             connected: root.connected
             onQueueRequested: (songIds, next) => root.queueSongsRequested(songIds, next)
+        }
+        RowLayout {
+            Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12
+            visible: !root.showingAlbums
+            spacing: Theme.spaceMd
+            Item { Layout.preferredWidth: 28 }
+            Label { Layout.preferredWidth: 32; text: "#"; color: Theme.textMuted; font.pixelSize: Theme.fontCaption; horizontalAlignment: Text.AlignHCenter }
+            Item { Layout.preferredWidth: Theme.songThumbnailSize }
+            Label { Layout.fillWidth: true; Layout.preferredWidth: 3; Layout.minimumWidth: 0; text: i18n.text("desktop_track_title", i18n.language); color: Theme.textMuted; font.pixelSize: Theme.fontCaption }
+            Label { Layout.fillWidth: true; Layout.preferredWidth: 2; Layout.minimumWidth: 0; visible: songList.width >= 900; text: i18n.text("desktop_artist", i18n.language); color: Theme.textMuted; font.pixelSize: Theme.fontCaption }
+            Label { Layout.fillWidth: true; Layout.preferredWidth: 2; Layout.minimumWidth: 0; visible: songList.width >= 900; text: i18n.text("album", i18n.language); color: Theme.textMuted; font.pixelSize: Theme.fontCaption }
+            Label { Layout.preferredWidth: 80; text: i18n.text("desktop_play_count", i18n.language); color: Theme.textMuted; font.pixelSize: Theme.fontCaption; horizontalAlignment: Text.AlignRight }
+            Label { Layout.preferredWidth: 44; text: i18n.text("duration", i18n.language); color: Theme.textMuted; font.pixelSize: Theme.fontCaption; horizontalAlignment: Text.AlignRight }
+            Item { Layout.preferredWidth: 32 }
         }
         ListView {
             id: songList

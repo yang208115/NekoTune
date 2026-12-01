@@ -31,6 +31,9 @@ Item {
     property bool showDataLocation: false
     property var extensionSettings: []
     property bool appearanceAvailable: false
+    property bool showHeading: true
+    property string section: "all"
+    function shows(id) { return section === "all" || section === id }
     signal appearanceRequested()
     signal extensionSettingsRequested(string id)
 
@@ -45,15 +48,17 @@ Item {
         width: settingsScroll.availableWidth
         spacing: 14
 
-        Label {
-            text: root.t("settings")
-            color: Theme.textPrimary
-            font.pixelSize: Theme.fontTitle
-            font.weight: Font.DemiBold
+        PageHeading {
+            visible: root.showHeading
+            Layout.fillWidth: true
+            title: root.t("settings")
+            subtitle: root.t("desktop_settings_hint")
         }
 
         Rectangle {
+            objectName: "generalSettingsSection"
             Layout.fillWidth: true
+            visible: root.shows("general")
             implicitHeight: generalSettings.implicitHeight + 36
             radius: Theme.radiusMd; color: Theme.bgSurface; border.color: Theme.borderSubtle
             ColumnLayout {
@@ -90,14 +95,14 @@ Item {
 
         AudioEngineSettings {
             Layout.fillWidth: true
-            visible: root.playback !== null && Boolean(root.playback.audioSettings) && Object.keys(root.playback.audioSettings).length > 0
+            visible: root.shows("playback") && root.playback !== null && Boolean(root.playback.audioSettings) && Object.keys(root.playback.audioSettings).length > 0
             controller: root.playback
             translator: root.translator
             enabled: root.connected
         }
         LibraryStorageSettings {
             Layout.fillWidth: true
-            visible: root.storage !== null
+            visible: root.shows("library") && root.storage !== null
             controller: root.storage
             translator: root.translator
             connected: root.connected
@@ -105,22 +110,23 @@ Item {
 
         PlaybackWindowSettings {
             Layout.fillWidth: true
-            visible: root.windowModes !== null
+            visible: root.shows("desktop") && root.windowModes !== null
             manager: root.windowModes
             translator: root.translator
         }
 
         WallpaperSettings {
             Layout.fillWidth: true
-            visible: root.wallpaper !== null
+            visible: root.shows("desktop") && root.wallpaper !== null
             manager: root.wallpaper
             themeController: root.themeController
             translator: root.translator
         }
 
         Rectangle {
+            objectName: "playbackRateSection"
             Layout.fillWidth: true
-            visible: root.playback !== null
+            visible: root.shows("playback") && root.playback !== null
             implicitHeight: rateSettings.implicitHeight + 36
             radius: Theme.radiusMd; color: Theme.bgSurface; border.color: Theme.borderSubtle
             ColumnLayout {
@@ -154,7 +160,7 @@ Item {
         TextButton {
             objectName: "appearanceSettingsButton"
             Layout.fillWidth: true
-            visible: root.appearanceAvailable
+            visible: root.section === "all" && root.appearanceAvailable
             text: root.t("appearance") + "  ›"
             subtle: true
             onClicked: root.appearanceRequested()
@@ -162,7 +168,7 @@ Item {
 
         Rectangle {
             Layout.fillWidth: true
-            visible: root.audioOutput !== null
+            visible: root.shows("playback") && root.audioOutput !== null
             implicitHeight: outputSettings.implicitHeight + 36
             radius: Theme.radiusMd; color: Theme.bgSurface; border.color: Theme.borderSubtle
             ColumnLayout {
@@ -179,7 +185,7 @@ Item {
 
         ColumnLayout {
             Layout.fillWidth: true
-            visible: root.extensionSettings.length > 0
+            visible: root.shows("general") && root.extensionSettings.length > 0
             spacing: Theme.spaceSm
             Label { text: root.t("extension_settings"); color: Theme.textPrimary; font.pixelSize: Theme.fontDialogTitle }
             Repeater {
@@ -202,16 +208,16 @@ Item {
 
         AiSettingsPanel {
             Layout.fillWidth: true
-            visible: root.ai !== null
+            visible: root.shows("ai") && root.ai !== null
             ai: root.ai
             translator: root.translator
             connected: root.connected
         }
 
-        TextButton { visible: Boolean(root.databasePath); text: root.t("database"); subtle: true; onClicked: root.showDataLocation = !root.showDataLocation }
+        TextButton { visible: root.shows("library") && Boolean(root.databasePath); text: root.t("database"); subtle: true; onClicked: root.showDataLocation = !root.showDataLocation }
         TextArea {
             Layout.fillWidth: true
-            visible: root.showDataLocation && Boolean(root.databasePath)
+            visible: root.shows("library") && root.showDataLocation && Boolean(root.databasePath)
             text: root.databasePath
             readOnly: true; selectByMouse: true; wrapMode: TextEdit.WrapAnywhere
             color: Theme.textMuted; font.pixelSize: Theme.fontCaption

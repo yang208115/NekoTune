@@ -29,10 +29,10 @@ Item {
         onConfirmed: page.history.clearHistory()
     }
     ColumnLayout {
-        anchors.fill: parent; anchors.margins: 32; spacing: 20
+        anchors.fill: parent; anchors.margins: 24; spacing: 16
         RowLayout {
             Layout.fillWidth: true
-            Label { Layout.fillWidth: true; text: page.t("history"); color: Theme.textPrimary; font.pixelSize: Theme.fontTitle; font.weight: Font.DemiBold }
+            PageHeading { Layout.fillWidth: true; title: page.t("history"); subtitle: page.t("desktop_history_hint") }
             TextButton { objectName: "historyRefresh"; text: page.t("home_retry"); subtle: true; enabled: page.transport.connected && !page.history.loading; onClicked: page.history.refresh() }
             TextButton { objectName: "historyClear"; text: page.t("history_clear"); subtle: true; enabled: page.transport.connected; onClicked: clearDialog.open() }
         }
@@ -61,18 +61,20 @@ Item {
         }
         ListView {
             id: list; objectName: "historyList"
-            Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 4
+            Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 0
             model: page.history.records
             ScrollBar.vertical: ScrollBar {}
             delegate: Rectangle {
                 id: row
                 required property var modelData
-                width: list.width; height: 76; radius: Theme.radiusSm; color: Theme.bgSurface
+                width: list.width; height: 60; color: hover.hovered ? Theme.bgHover : "transparent"
+                HoverHandler { id: hover }
+                Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.borderSubtle }
                 RowLayout {
-                    anchors.fill: parent; anchors.margins: 12; spacing: 20
+                    anchors.fill: parent; anchors.margins: 8; spacing: 16
                     Label { Layout.preferredWidth: 150; text: new Date(row.modelData.started_at).toLocaleString(Qt.locale(), "MM-dd hh:mm:ss"); color: Theme.textMuted; font.pixelSize: Theme.fontCaption }
                     ColumnLayout {
-                        Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 5
+                        Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 2
                         Label { Layout.fillWidth: true; text: row.modelData.title; textFormat: Text.PlainText; color: Theme.textPrimary; elide: Text.ElideRight; font.pixelSize: Theme.fontBody }
                         Label { Layout.fillWidth: true; text: row.modelData.artist || page.t("unknown_artist"); textFormat: Text.PlainText; color: Theme.textMuted; elide: Text.ElideRight; font.pixelSize: Theme.fontCaption }
                     }

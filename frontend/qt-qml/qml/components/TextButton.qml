@@ -19,7 +19,7 @@ Button {
     rightPadding: Theme.spaceLg
     font.family: Theme.fontFamily
     font.pixelSize: Theme.fontBody
-    font.weight: Font.DemiBold
+    font.weight: subtle ? Font.Normal : Font.Medium
 
     Accessible.role: Accessible.Button
     Accessible.name: button.text
@@ -54,8 +54,8 @@ Button {
         // Keyboard focus ring (Section 7.1 & 11)
         Rectangle {
             anchors.fill: parent
-            anchors.margins: -4
-            radius: bgRect.radius + 4
+            anchors.margins: -2
+            radius: bgRect.radius + 2
             color: "transparent"
             border.color: Theme.accentPrimary
             border.width: 2

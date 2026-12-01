@@ -36,7 +36,7 @@ Item {
         anchors.fill: parent; contentWidth: availableWidth; clip: true
         ColumnLayout {
             width: parent.width; spacing: 18
-            Label { text: root.t("extensions"); color: Theme.textPrimary; font.pixelSize: Theme.fontTitle; font.bold: true }
+            PageHeading { Layout.fillWidth: true; title: root.t("extensions"); subtitle: root.t("desktop_extensions_hint") }
             Label { Layout.fillWidth: true; text: root.t("extension_description"); color: Theme.textSecondary; wrapMode: Text.Wrap }
             Flow {
                 Layout.fillWidth: true; spacing: Theme.spaceSm

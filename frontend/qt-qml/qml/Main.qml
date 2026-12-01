@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
-import QtQuick.Layouts
 import NekoTune 1.0
 import "components"
 import "dialogs"
@@ -55,6 +54,7 @@ ApplicationWindow {
         }
     }
     MessageDialog { id: playbackWindowError; title: "NekoTune"; buttons: MessageDialog.Ok }
+    readonly property AppShell builtinLayout: nativeShell.item as AppShell
     property var app: controllers
     property var transport: ipcClient
     property var translator: i18n
@@ -106,15 +106,15 @@ ApplicationWindow {
     MetadataEditor { id: metadataEditor; shell: root; controller: root.app.library; ai: root.app.ai; translator: root.translator }
     TagEditor { id: tagEditor; shell: root; controller: root.app.tags; translator: root.translator }
     function pageStatus(id) {
-        const loader = nativeShell.item ? nativeShell.item.loaderForId(id) : null
+        const loader = root.builtinLayout ? root.builtinLayout.loaderForId(id) : null
         return loader ? loader.status : -1
     }
     function pageItem(id) {
-        const loader = nativeShell.item ? nativeShell.item.loaderForId(id) : null
+        const loader = root.builtinLayout ? root.builtinLayout.loaderForId(id) : null
         return loader ? loader.item : null
     }
     function queuePage() {
-        const host = nativeShell.item ? nativeShell.item.loaderForId("queue") : null
+        const host = root.builtinLayout ? root.builtinLayout.loaderForId("queue") : null
         // Home and sidebar actions can open the playlist editor before visiting its page.
         if (host) host.activate()
         return host ? host.item : null
@@ -148,6 +148,7 @@ ApplicationWindow {
     }
     function openImport(target, playlistId) { files.targetCollection = target; files.playlistId = Number(playlistId || 0); files.open() }
     function currentPage() { return pageItem(viewMode) }
+    function focusGlobalSearch() { if (root.builtinLayout) root.builtinLayout.focusGlobalSearch() }
     // Walk focus ancestors because a composite editor may own the focused item.
     // Transport shortcuts must not consume a Space typed into those editors.
     // Popup backgrounds opt into shortcut blocking by a shared object name.
@@ -167,7 +168,7 @@ ApplicationWindow {
         enabled: !root.nowPlayingOpen && !root.popupActive
         onActivated: {
             if (fullShell.invokeAction("focusSearch")) return
-            const page = root.queueOpen ? (nativeShell.item ? nativeShell.item.queueDrawer : null) : root.currentPage()
+            const page = root.queueOpen ? (root.builtinLayout ? root.builtinLayout.queueDrawer : null) : root.currentPage()
             if (page && typeof page.focusSearch === "function") page.focusSearch()
         }
     }
@@ -233,153 +234,11 @@ ApplicationWindow {
         }
         Component.onCompleted: schedule()
         onWantedChanged: schedule()
-        sourceComponent: ColumnLayout {
-            objectName: "builtinShell"
-            readonly property var queueDrawer: queuePanel
-            function loaderForId(id) {
-                return pageRepeater.itemAt(root.pages.findIndex(page => page.id === id))
-            }
-            spacing: 0
-            RowLayout {
-                Layout.fillWidth: true
-                visible: toolbarRepeater.count > 0
-                Repeater {
-                    id: toolbarRepeater
-                    model: root.extensions ? root.extensions.toolbars : []
-                    delegate: ExtensionView {
-                        required property var modelData
-                        Layout.fillWidth: true; Layout.preferredHeight: modelData.height || 48
-                        descriptor: modelData; controllers: root.app; translator: root.translator; hostWindow: root
-                    }
-                }
-            }
-            Item {
-                id: workspace
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                RowLayout {
-                    anchors.fill: parent
-                    spacing: 0
-                    Sidebar {
-                        shell: root; controllers: root.app; transport: root.transport; translator: root.translator
-                        pages: root.pages.filter(page => page.id !== "music_sources" || root.hasBrowserSources)
-                        currentPlaylist: root.currentPlaylist
-                        visible: !root.nowPlayingOpen && root.viewMode !== "lyrics"
-                        onPlaylistRequested: id => root.navigate("queue", id)
-                        onNewPlaylistRequested: if (root.queuePage()) root.queuePage().newPlaylist()
-                    }
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        color: Theme.bgCanvas
-                        ThemeBackground { anchors.fill: parent; controllers: root.app; translator: root.translator; hostWindow: root }
-                        ColumnLayout {
-                            anchors.fill: parent
-                            spacing: 0
-                            Rectangle {
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: errorLabel.implicitHeight + 20
-                                visible: Boolean(root.transport.error)
-                                color: Theme.statusErrorBg
-                                Label {
-                                    id: errorLabel
-                                    anchors.fill: parent; anchors.margins: 10
-                                    text: root.translator.text(root.transport.error, root.translator.language); textFormat: Text.PlainText
-                                    color: Theme.statusError; wrapMode: Text.WordWrap; font.pixelSize: Theme.fontCaption
-                                }
-                            }
-                            Item {
-                                Layout.fillWidth: true; Layout.fillHeight: true
-                                Repeater {
-                                    id: pageRepeater
-                                    model: root.pages
-                                    delegate: PageHost {
-                                        id: pageLoader
-                                        anchors.fill: parent
-                                        active: !modelData.debug || root.debugEnabled
-                                        visible: modelData.id === "lyrics" ? root.nowPlayingOpen || root.viewMode === "lyrics"
-                                                 : !root.nowPlayingOpen && root.viewMode === modelData.id
-                                        objectName: modelData.id === "lyrics_debug" ? "lyricsDebugPageLoader" : modelData.id + "PageLoader"
-                                        shell: root; controllers: root.app; transport: root.transport; translator: root.translator
-                                        Connections {
-                                            target: pageLoader.item
-                                            ignoreUnknownSignals: true
-                                            function onImportRequested(id) { root.openImport(id ? "playlist" : modelData.id === "queue" ? "queue" : "library", id) }
-                                            function onEditRequested(song) { metadataEditor.openForSong(song) }
-                                            function onNewTagRequested() { tagEditor.openNew() }
-                                            function onEditTagRequested(tag) { tagEditor.openForTag(tag) }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                Rectangle {
-                    id: drawer
-                    objectName: "queueDrawer"
-                    anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.right: parent.right
-                    anchors.rightMargin: root.queueOpen ? 0 : -8
-                    width: root.width < 1200 ? 360 : 400
-                    // Keep rendering through the exit animation, but stop accepting input immediately.
-                    visible: root.queueOpen || opacity > 0
-                    enabled: root.queueOpen
-                    opacity: root.queueOpen ? 1 : 0
-                    color: Theme.bgRaised
-                    border.color: Theme.borderSubtle
-                    border.width: 1
-                    z: 10
-                    Behavior on opacity {
-                        NumberAnimation { duration: Theme.reducedMotion ? 0 : Theme.durationDrawer; easing.type: Easing.OutCubic }
-                    }
-                    Behavior on anchors.rightMargin {
-                        NumberAnimation { duration: Theme.reducedMotion ? 0 : Theme.durationDrawer; easing.type: Easing.OutCubic }
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        acceptedButtons: Qt.AllButtons
-                        onWheel: wheel => wheel.accepted = true
-                    }
-                    QueuePanel {
-                        id: queuePanel
-                        objectName: "queueDrawerPanel"
-                        anchors.fill: parent; anchors.margins: Theme.spaceLg
-                        compact: true
-                        connected: root.transport.connected
-                        queueController: root.app.queue
-                        playbackController: root.app.playback
-                        appControllers: root.app
-                        hostWindow: root
-                        playbackMode: root.app.playback.playbackMode
-                        playlistController: root.app.playlists
-                        queue: root.queue
-                        queueModel: root.app.queue.model
-                        playlists: root.app.playlists.model.items
-                        duration: root.duration
-                        currentSong: root.song; playbackState: root.playbackState
-                        onAddRequested: root.openImport("queue", 0)
-                        onClearRequested: root.app.queue.clearQueue()
-                        onPlayRequested: id => root.app.queue.playQueueItem(id)
-                        onTogglePlayPauseRequested: root.app.playback.togglePlayPause()
-                        onRemoveRequested: id => root.app.queue.removeQueueItem(id)
-                        onMoveRequested: (id, position) => root.app.queue.moveQueueItem(id, position)
-                        onEditRequested: song => metadataEditor.openForSong(song)
-                        onPlaylistRequested: (action, params) => root.app.playlists.managePlaylist(action, params)
-                        onLibraryRequested: root.navigate("library")
-                        onCloseRequested: root.queueOpen = false
-                    }
-                }
-            }
-            Item {
-                Layout.fillWidth: true; Layout.preferredHeight: Theme.bottomBarHeight
-                BottomPlayer { anchors.fill: parent; visible: !customPlayer.ready; shell: root; controller: root.app.playback; translator: root.translator; onEditRequested: song => metadataEditor.openForSong(song) }
-                ThemeSlot {
-                    id: customPlayer; objectName: "bottomPlayerThemeSlot"; anchors.fill: parent
-                    themeDescriptor: root.themeController ? root.themeController.uiSlots.bottomPlayer || ({}) : ({})
-                    fallbackDescriptor: root.extensions ? root.extensions.activeSlots.bottomPlayer || ({}) : ({})
-                    controllers: root.app; translator: root.translator; hostWindow: root
-                }
-            }
+        sourceComponent: AppShell {
+            shell: root
+            onEditRequested: song => metadataEditor.openForSong(song)
+            onNewTagRequested: tagEditor.openNew()
+            onEditTagRequested: tag => tagEditor.openForTag(tag)
         }
     }
 }

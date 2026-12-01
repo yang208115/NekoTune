@@ -23,7 +23,7 @@ NekoTune 使用分层模块化架构：QML 展示界面，前端 C++ 控制器�
 1. `BackendRuntime` 启动线程，在该线程内创建 `BackendSession`。
 2. `BackendSession` 创建数据库会话、仓储、基础设施、应用服务和 IPC 对象，注册方法并连接事件。
 3. `BackendSession::start()` 检查数据库、监听 Socket 并启动曲库扫描。
-4. 前端创建 `IpcClient`、`AppControllers`、翻译器和 QML 引擎，加载 `Main.qml`。
+4. 前端创建 `IpcClient`、`AppControllers`、翻译器和 QML 引擎，加载 `Main.qml`。内置界面由 `shell/AppShell.qml` 装配顶部搜索、侧栏、页面容器、队列抽屉和播放栏；窗口、全局操作和对话框仍由 `Main.qml` 持有。
 5. 连接建立后，后端发送 `server.connected` 状态快照；各前端控制器初始化自己的状态，曲库控制器请求扫描和列表刷新。
 
 同一 Socket 名称只允许一个后端。分离运行时前后端应共享 `NEKOTUNE_HOME` 和 `NEKOTUNE_SOCKET`，以保持配置和连接一致。

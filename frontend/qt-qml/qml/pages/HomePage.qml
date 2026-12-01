@@ -92,110 +92,66 @@ Item {
         anchors.fill: parent
         clip: true
         contentWidth: width
-        contentHeight: content.implicitHeight + content.y * 2
+        contentHeight: content.implicitHeight + 48
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar {}
-
         ColumnLayout {
             id: content
-            x: page.compact ? 16 : 24
-            y: x
-            width: scroll.width - x * 2
-            spacing: page.theme.spaceXl
-
+            x: 24; y: 24
+            width: scroll.width - 48
+            spacing: 24
             RowLayout {
                 Layout.fillWidth: true
-                spacing: page.theme.spaceLg
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: page.theme.spaceXs
-                    Label { text: page.t("home"); color: page.theme.textPrimary; font.pixelSize: page.theme.fontTitle; font.weight: Font.DemiBold }
+                    spacing: 4
+                    Label { text: page.t("home"); color: Theme.textPrimary; font.pixelSize: Theme.fontTitle; font.weight: Font.DemiBold }
                     Label {
                         objectName: "homeSummary"
                         Layout.fillWidth: true
                         text: page.controllers.library.loaded ? page.t("home_counts").replace("%1", page.songs.length).replace("%2", page.playlists.length)
-                              : page.t(!page.transport.connected ? "home_offline" : page.initialFailed ? "home_load_failed" : "home_loading")
-                        color: page.theme.textMuted
-                        font.pixelSize: page.theme.fontBodySecondary
+                            : page.t(!page.transport.connected ? "home_offline" : page.initialFailed ? "home_load_failed" : "home_loading")
+                        color: Theme.textMuted; font.pixelSize: Theme.fontBodySecondary
                         elide: Text.ElideRight
                     }
                 }
                 TextButton {
                     objectName: "homeImportButton"
-                    text: page.t("import_music")
-                    subtle: true
+                    text: page.t("import_music"); subtle: true
                     enabled: page.transport.connected
                     onClicked: page.importRequested(0)
                 }
             }
-
             Rectangle {
                 objectName: "homeNowPlaying"
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.max(page.compact ? 176 : 192, heroContent.implicitHeight + 48)
-                radius: page.theme.radiusLg
-                color: page.theme.bgSurface
-                border.color: page.theme.borderSubtle
-                clip: true
+                implicitHeight: Math.max(156, currentTrack.implicitHeight + 32)
+                color: Theme.bgSurface
+                radius: Theme.radiusLg
+                border.color: Theme.borderSubtle
                 RowLayout {
-                    id: heroContent
-                    anchors.fill: parent
-                    anchors.margins: page.theme.spaceXl
-                    spacing: page.theme.spaceXl
-                    Item {
-                        Layout.preferredWidth: page.compact ? 128 : 144
-                        Layout.preferredHeight: Layout.preferredWidth
-                        // Static halo behind the artwork (Section 6.2: one soft glow).
-                        Rectangle {
-                            anchors.centerIn: parent
-                            width: parent.width + 20
-                            height: parent.height + 20
-                            radius: page.theme.radiusLg + 4
-                            opacity: page.theme.glowOpacity * 0.9
-                            color: page.theme.accentPrimary
-                        }
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: page.theme.radiusLg
-                            color: page.theme.bgSurface
-                            clip: true
-                            SizedImage { anchors.fill: parent; source: "qrc:/artwork/default-cover.png"; fillMode: Image.PreserveAspectCrop; mipmap: true }
-                            SizedImage {
-                                objectName: "homeCurrentCover"
-                                anchors.fill: parent
-                                source: page.shell.hasSong ? String(page.shell.song.cover_url || "") : ""
-                                fillMode: Image.PreserveAspectCrop
-                                asynchronous: true
-                                mipmap: true
-                                visible: status === Image.Ready
-                            }
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: parent.radius
-                                color: "transparent"
-                                border.color: page.theme.borderSubtle
-                                border.width: 1
-                            }
-                        }
+                    id: currentTrack
+                    anchors.fill: parent; anchors.margins: 16
+                    spacing: 20
+                    CoverImage {
+                        Layout.preferredWidth: 112; Layout.preferredHeight: 112
+                        hasSong: page.shell.hasSong
+                        source: page.shell.hasSong ? String(page.shell.song.cover_url || "") : ""
+                        imageObjectName: "homeCurrentCover"
                     }
                     ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        spacing: page.theme.spaceSm
+                        Layout.fillWidth: true; Layout.minimumWidth: 0
+                        spacing: 6
                         Label {
                             text: page.t(page.shell.hasSong ? (page.shell.isPlaying ? "now_playing" : page.shell.playbackState) : "home_welcome")
-                            color: page.theme.accentPrimary
-                            font.pixelSize: page.theme.fontCaption
-                            font.weight: Font.DemiBold
+                            color: Theme.textMuted; font.pixelSize: Theme.fontCaption
                         }
                         Label {
                             id: heroTitle
                             Layout.fillWidth: true
                             text: page.shell.hasSong ? String(page.shell.song.title || page.t("untitled")) : page.t("home_make_time")
-                            textFormat: Text.PlainText
-                            color: page.theme.textPrimary
-                            font.pixelSize: page.theme.fontSongTitle
-                            font.weight: Font.DemiBold
+                            textFormat: Text.PlainText; color: Theme.textPrimary
+                            font.pixelSize: Theme.fontSongTitle; font.weight: Font.DemiBold
                             elide: Text.ElideRight
                             HoverHandler { id: titleHover }
                             ToolTip.visible: titleHover.hovered
@@ -203,29 +159,24 @@ Item {
                         }
                         ArtistNames {
                             objectName: "homeCurrentArtists"
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
+                            Layout.fillWidth: true; Layout.minimumWidth: 0
                             artist: page.shell.hasSong ? String(page.shell.song.artist || "") : ""
-                            fallbackText: page.shell.hasSong ? page.t("unknown_artist")
-                                  : page.t(page.shell.queue.length ? "home_queue_ready" : "home_choose_music")
-                            color: page.theme.textSecondary
-                            font.pixelSize: page.theme.fontBody
+                            fallbackText: page.shell.hasSong ? page.t("unknown_artist") : page.t(page.shell.queue.length ? "home_queue_ready" : "home_choose_music")
+                            color: Theme.textSecondary; font.pixelSize: Theme.fontBody
                         }
                         RowLayout {
-                            Layout.topMargin: 8
-                            spacing: page.theme.spaceMd
+                            Layout.topMargin: 4
+                            spacing: 8
                             TextButton {
                                 objectName: "homePrimaryButton"
                                 text: page.t(page.primaryAction)
                                 enabled: page.transport.connected && !page.playbackPending
-                                         && (page.shell.hasSong || page.shell.queue.length > 0 || page.controllers.library.loaded)
+                                    && (page.shell.hasSong || page.shell.queue.length > 0 || page.controllers.library.loaded)
                                 onClicked: page.activatePrimary()
                             }
                             TextButton {
                                 objectName: "homeLyricsButton"
-                                text: page.t("home_view_lyrics")
-                                subtle: true
-                                subtleBg: "transparent"
+                                text: page.t("home_view_lyrics"); subtle: true
                                 visible: page.shell.hasSong
                                 onClicked: page.shell.openNowPlaying()
                             }
@@ -233,114 +184,83 @@ Item {
                     }
                 }
             }
-
             Label {
                 Layout.fillWidth: true
                 visible: page.skippedCount > 0
                 text: page.t("unavailable_skipped").replace("%1", page.skippedCount)
-                color: page.theme.statusWarning
-                font.pixelSize: page.theme.fontBodySecondary
-                wrapMode: Text.WordWrap
+                color: Theme.statusWarning; wrapMode: Text.WordWrap
             }
-
             GridLayout {
                 id: collections
                 Layout.fillWidth: true
                 columns: page.compact ? 1 : 2
-                columnSpacing: 24
-                rowSpacing: 24
-
+                columnSpacing: 28; rowSpacing: 24
                 ColumnLayout {
                     objectName: "homePlaylistsSection"
-                    Layout.fillWidth: true
-                    Layout.preferredWidth: page.compact ? collections.width : (collections.width - 24) * 0.4
-                    Layout.minimumWidth: 0
+                    Layout.fillWidth: true; Layout.minimumWidth: 0
+                    Layout.preferredWidth: page.compact ? collections.width : (collections.width - 28) * 0.42
                     Layout.alignment: Qt.AlignTop
-                    spacing: page.theme.spaceLg
+                    spacing: 8
                     RowLayout {
                         Layout.fillWidth: true
-                        Label { Layout.fillWidth: true; text: page.t("home_my_playlists"); color: page.theme.textPrimary; font.pixelSize: page.theme.fontDialogTitle; font.weight: Font.DemiBold }
+                        Label { Layout.fillWidth: true; text: page.t("home_my_playlists"); color: Theme.textPrimary; font.pixelSize: Theme.fontDialogTitle; font.weight: Font.DemiBold }
                         IconButton {
                             objectName: "homeNewPlaylistButton"
-                            kind: "plus"
-                            tooltipText: page.t("new_playlist")
+                            kind: "plus"; tooltipText: page.t("new_playlist")
                             enabled: page.transport.connected
                             onClicked: page.newPlaylist()
                         }
                     }
                     GridLayout {
                         Layout.fillWidth: true
-                        columns: 2
-                        columnSpacing: 12
-                        rowSpacing: 12
+                        columns: page.compact ? 2 : 1
+                        columnSpacing: 12; rowSpacing: 4
                         Repeater {
                             model: page.playlists.slice(0, 4)
                             delegate: Button {
                                 id: card
                                 required property var modelData
-                                Layout.fillWidth: true
-                                Layout.preferredWidth: 1
-                                Layout.minimumWidth: 0
-                                implicitHeight: 124
-                                padding: 12
-                                hoverEnabled: true
+                                Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.minimumWidth: 0
+                                implicitHeight: 60; padding: 6; hoverEnabled: true
                                 objectName: "homePlaylist" + modelData.id
                                 Accessible.name: String(modelData.name)
                                 onClicked: page.shell.navigate("queue", Number(modelData.id))
                                 ToolTip.visible: hovered || activeFocus
                                 ToolTip.text: String(modelData.name)
                                 background: Rectangle {
-                                    radius: page.theme.radiusMd
-                                    color: card.hovered ? page.theme.bgHover : page.theme.bgSurface
-                                    border.color: card.activeFocus ? page.theme.accentPrimary
-                                                : card.hovered ? Qt.rgba(page.theme.accentPrimary.r, page.theme.accentPrimary.g, page.theme.accentPrimary.b, 0.45)
-                                                : page.theme.borderSubtle
-                                    Behavior on color {
-                                        ColorAnimation { duration: page.theme.reducedMotion ? 0 : page.theme.durationFast }
-                                    }
+                                    radius: Theme.radiusSm
+                                    color: card.hovered ? Theme.bgHover : "transparent"
+                                    border.color: card.activeFocus ? Theme.accentPrimary : "transparent"
+                                    border.width: card.activeFocus ? 2 : 0
                                 }
-                                contentItem: ColumnLayout {
-                                    spacing: page.theme.spaceSm
-                                    RowLayout {
-                                        spacing: page.theme.spaceMd
-                                        Item {
-                                            Layout.preferredWidth: 48; Layout.preferredHeight: 48
-                                            Rectangle {
-                                                anchors.fill: parent
-                                                radius: page.theme.radiusSm
-                                                color: page.theme.bgRaised
-                                                clip: true
-                                                SizedImage { anchors.fill: parent; source: "qrc:/artwork/default-cover.png"; fillMode: Image.PreserveAspectCrop; mipmap: true }
-                                                SizedImage { objectName: "homePlaylistCover"; anchors.fill: parent; source: page.playlistCover(card.modelData); fillMode: Image.PreserveAspectCrop; asynchronous: true; visible: status === Image.Ready }
-                                            }
-                                        }
+                                contentItem: RowLayout {
+                                    spacing: 12
+                                    CoverImage {
+                                        Layout.preferredWidth: 44; Layout.preferredHeight: 44
+                                        source: page.playlistCover(card.modelData)
+                                        imageObjectName: "homePlaylistCover"
+                                    }
+                                    ColumnLayout {
+                                        Layout.fillWidth: true; Layout.minimumWidth: 0
+                                        spacing: 3
                                         Label {
                                             Layout.fillWidth: true
-                                            Layout.minimumWidth: 0
                                             text: String(card.modelData.name)
-                                            textFormat: Text.PlainText
-                                            color: page.theme.textPrimary
-                                            font.pixelSize: page.theme.fontBody
-                                            font.weight: Font.DemiBold
-                                            elide: Text.ElideRight
-                                            maximumLineCount: 2
-                                            wrapMode: Text.Wrap
+                                            textFormat: Text.PlainText; color: Theme.textPrimary
+                                            font.pixelSize: Theme.fontBody; elide: Text.ElideRight
                                         }
-                                    }
-                                    RowLayout {
                                         Label {
                                             Layout.fillWidth: true
                                             text: page.translator.countText("tracks", (card.modelData.items || []).length, page.translator.language)
-                                            color: page.theme.textMuted; font.pixelSize: page.theme.fontCaption; elide: Text.ElideRight
+                                            color: Theme.textMuted; font.pixelSize: Theme.fontCaption; elide: Text.ElideRight
                                         }
-                                        IconButton {
-                                            objectName: "homePlayPlaylist" + card.modelData.id
-                                            kind: "play"
-                                            implicitWidth: 36; implicitHeight: 36
-                                            tooltipText: page.t("play")
-                                            enabled: page.transport.connected && (card.modelData.items || []).length > 0
-                                            onClicked: page.controllers.playlists.managePlaylist("play", {id: Number(card.modelData.id)})
-                                        }
+                                    }
+                                    IconButton {
+                                        objectName: "homePlayPlaylist" + card.modelData.id
+                                        kind: "play"; tooltipText: page.t("play")
+                                        implicitWidth: 32; implicitHeight: 32
+                                        enabled: page.transport.connected && (card.modelData.items || []).length > 0
+                                        onClicked: page.controllers.playlists.managePlaylist("play", {id: Number(card.modelData.id)})
                                     }
                                 }
                             }
@@ -351,29 +271,26 @@ Item {
                         Layout.fillWidth: true
                         visible: page.playlists.length === 0
                         text: page.t(page.transport.connected ? "no_playlists" : "home_offline")
-                        color: page.theme.textMuted; font.pixelSize: page.theme.fontBody; wrapMode: Text.WordWrap
+                        color: Theme.textMuted; wrapMode: Text.WordWrap
                     }
                     Label {
                         Layout.fillWidth: true
                         visible: page.playlists.length > 4
                         text: page.t("home_more_playlists")
-                        color: page.theme.textMuted; font.pixelSize: page.theme.fontCaption; wrapMode: Text.WordWrap
+                        color: Theme.textMuted; font.pixelSize: Theme.fontCaption; wrapMode: Text.WordWrap
                     }
                 }
-
                 ColumnLayout {
                     objectName: "homeRecentSection"
-                    Layout.fillWidth: true
-                    Layout.preferredWidth: page.compact ? collections.width : (collections.width - 24) * 0.6
-                    Layout.minimumWidth: 0
+                    Layout.fillWidth: true; Layout.minimumWidth: 0
+                    Layout.preferredWidth: page.compact ? collections.width : (collections.width - 28) * 0.58
                     Layout.alignment: Qt.AlignTop
-                    spacing: page.theme.spaceSm
+                    spacing: 4
                     RowLayout {
                         Layout.fillWidth: true
                         ChoiceField {
                             objectName: "homeRecentPicker"
-                            Layout.fillWidth: true
-                            Layout.maximumWidth: 200
+                            Layout.preferredWidth: 184
                             textRole: "label"; valueRole: "value"
                             model: [{value: "added", label: page.t("home_recent")}, {value: "played", label: page.t("home_recent_played")}]
                             currentIndex: page.recentView === "played" ? 1 : 0
@@ -383,8 +300,8 @@ Item {
                         Item { Layout.fillWidth: true }
                         TextButton {
                             objectName: "homeViewAllButton"
-                            text: page.t("home_view_all")
-                            subtle: true; subtleBg: "transparent"; subtleBorder: "transparent"
+                            text: page.t("home_view_all"); subtle: true
+                            subtleBg: "transparent"; subtleBorder: "transparent"
                             onClicked: page.showLibrary()
                         }
                     }
@@ -393,12 +310,10 @@ Item {
                         delegate: TrackRow {
                             required property var modelData
                             required property int index
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 60
-                            Layout.minimumWidth: 0
+                            Layout.fillWidth: true; Layout.minimumWidth: 0
+                            Layout.preferredHeight: implicitHeight
                             objectName: "homeRecentSong" + modelData.song_id
-                            song: modelData
-                            rowIndex: index
+                            song: modelData; rowIndex: index
                             selected: page.selectedSongId === Number(modelData.song_id)
                             current: Number(page.shell.song.song_id) === Number(modelData.song_id)
                             playing: page.shell.isPlaying
@@ -417,27 +332,24 @@ Item {
                     }
                     Label {
                         objectName: "homeLibraryState"
-                        Layout.fillWidth: true
-                        Layout.topMargin: 16
+                        Layout.fillWidth: true; Layout.topMargin: 16
                         visible: page.recentSongs.length === 0
                         text: page.t(!page.transport.connected ? "home_offline" : page.initialLoading ? "home_loading" : page.initialFailed ? "home_load_failed" : page.songs.length && page.recentView === "played" ? "home_empty_recent_played" : "home_empty_library")
-                        color: page.theme.textMuted; font.pixelSize: page.theme.fontBody; wrapMode: Text.WordWrap
+                        color: Theme.textMuted; wrapMode: Text.WordWrap
                     }
                     TextButton {
                         objectName: "homeRetryButton"
                         visible: page.initialFailed && page.transport.connected
-                        text: page.t("home_retry")
-                        subtle: true
+                        text: page.t("home_retry"); subtle: true
                         onClicked: page.controllers.library.refreshLibrary()
                     }
                 }
             }
-
+            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.borderSubtle }
             ListeningSummary {
                 Layout.fillWidth: true
                 history: page.controllers.history || null
-                translator: page.translator
-                transport: page.transport
+                translator: page.translator; transport: page.transport
                 onOpenHistory: page.shell.navigate("history")
             }
         }

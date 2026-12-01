@@ -39,7 +39,7 @@ ComboBox {
         color: Theme.textMuted
     }
     background: Rectangle {
-        color: Theme.bgRaised; radius: Theme.radiusSm
+        color: control.down ? Theme.bgSelected : control.hovered ? Theme.bgHover : Theme.bgSurface; radius: Theme.radiusSm
         border.color: control.activeFocus ? Theme.accentPrimary : Theme.borderControl
     }
     delegate: ItemDelegate {

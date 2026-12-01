@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Layouts
 import QtQuick.Controls
 import "../components"
 // Playback detail consumes the same confirmed controller state as the bottom bar.
@@ -25,10 +26,19 @@ PlayerPanel {
     connected: transport.connected
     errorText: transport.error
     topInset: 52
-    IconButton {
-        anchors.left: parent.left; anchors.top: parent.top; anchors.leftMargin: 24; anchors.topMargin: 8
-        kind: "return"; tooltipText: page.translator.text("return_to_browse", page.translator.language)
-        onClicked: page.shell.closeNowPlaying()
+    RowLayout {
+        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+        anchors.margins: 16
+        spacing: 12
+        IconButton {
+            kind: "return"; tooltipText: page.translator.text("return_to_browse", page.translator.language)
+            onClicked: page.shell.closeNowPlaying()
+        }
+        Label {
+            Layout.fillWidth: true
+            text: page.translator.text("now_playing", page.translator.language)
+            color: Theme.textMuted; font.pixelSize: Theme.fontBody
+        }
     }
     onAddRequested: page.importRequested(0)
     onTogglePlayPauseRequested: controllers.playback.togglePlayPause()

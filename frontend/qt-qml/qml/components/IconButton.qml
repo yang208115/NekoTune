@@ -19,7 +19,7 @@ Button {
     implicitWidth: Theme.iconButtonSize
     implicitHeight: Theme.iconButtonSize
 
-    ToolTip.visible: button.hovered && button.tooltipText.length > 0
+    ToolTip.visible: (button.hovered || button.activeFocus) && button.tooltipText.length > 0
     ToolTip.text: button.tooltipText
     ToolTip.delay: 400
 

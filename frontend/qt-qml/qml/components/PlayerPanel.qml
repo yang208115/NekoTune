@@ -28,7 +28,7 @@ Item {
 
     readonly property bool hasSong: Boolean(root.song && root.song.song_id)
     readonly property string coverUrl: String(root.song.cover_url || "")
-    readonly property real targetArtSize: root.width < 1200 ? Theme.artworkCompact : Theme.artworkWide
+    readonly property real targetArtSize: Math.max(140, Math.min(root.width < 1200 ? Theme.artworkCompact : Theme.artworkWide, height - topInset - 180))
 
     signal addRequested()
     signal togglePlayPauseRequested()
@@ -40,133 +40,89 @@ Item {
 
     RowLayout {
         anchors.fill: parent
-        anchors.margins: Theme.spaceXl
-        anchors.topMargin: 24 + root.topInset
-        spacing: 28
-
-        // Left Column: Artwork Card & Track Typography (Centered & Fixed Max Width)
+        anchors.margins: 32
+        anchors.topMargin: root.topInset + 16
+        spacing: 40
         Item {
-            Layout.preferredWidth: Math.max(260, Math.min(320, parent.width * 0.35))
+            Layout.preferredWidth: Math.min(340, root.width * 0.34)
             Layout.fillHeight: true
-
             ColumnLayout {
                 anchors.centerIn: parent
                 width: parent.width
-                spacing: Theme.spaceLg
-
-                // Artwork container with adaptive size (224 compact, 280 wide)
-                Item {
-                    Layout.fillWidth: true
+                spacing: 20
+                AlbumArt {
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.preferredWidth: root.targetArtSize
                     Layout.preferredHeight: root.targetArtSize
-
-                    AlbumArt {
-                        anchors.centerIn: parent
-                        width: root.targetArtSize
-                        height: root.targetArtSize
-                        maxDimension: root.targetArtSize
-                        hasSong: root.hasSong
-                        coverUrl: root.coverUrl
-                        playbackState: root.playbackState
-                        lavenderColor: root.lavenderColor
-                        roseColor: root.roseColor
-                    }
+                    maxDimension: root.targetArtSize
+                    hasSong: root.hasSong
+                    coverUrl: root.coverUrl
+                    playbackState: root.playbackState
+                    lavenderColor: root.lavenderColor
+                    roseColor: root.roseColor
                 }
-
-                // Track Details
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: Theme.spaceXs
-
-                    RowLayout {
+                    spacing: 8
+                    Label {
                         Layout.fillWidth: true
-                        Label {
-                            Layout.fillWidth: true
-                            text: root.hasSong ? (root.song.title || i18n.text("untitled", i18n.language)) : i18n.text("no_track_selected", i18n.language)
-                            color: root.textStrongColor
-                            font.pixelSize: Theme.fontSongTitle
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                        }
-                        IconButton {
-                            kind: "edit"
-                            tooltipText: i18n.text("edit_info", i18n.language)
-                            glyphColor: root.textMutedColor
-                            hoverGlyphColor: root.lavenderColor
-                            enabled: root.hasSong
-                            implicitWidth: 32
-                            implicitHeight: 32
-                            onClicked: root.editMetadataRequested()
-                        }
+                        text: root.hasSong ? (root.song.title || i18n.text("untitled", i18n.language)) : i18n.text("no_track_selected", i18n.language)
+                        textFormat: Text.PlainText
+                        color: root.textStrongColor
+                        font.pixelSize: Theme.fontSongTitle
+                        font.weight: Font.DemiBold
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 2
+                        elide: Text.ElideRight
                     }
-
                     ArtistNames {
                         objectName: "playerArtists"
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
+                        Layout.fillWidth: true; Layout.minimumWidth: 0
                         artist: root.hasSong ? String(root.song.artist || "") : ""
                         fallbackText: i18n.text(root.hasSong ? "artist_author" : "choose_audio", i18n.language)
                         color: root.textSoftColor
-                        font.pixelSize: Theme.fontBodySecondary
-                        font.weight: Font.Normal
+                        font.pixelSize: Theme.fontBody
                     }
-
                     Label {
                         Layout.fillWidth: true
                         visible: root.hasSong && Boolean(root.song.album)
                         text: root.song.album || ""
+                        textFormat: Text.PlainText
                         color: root.textMutedColor
-                        font.pixelSize: Theme.fontCaption
+                        font.pixelSize: Theme.fontBodySecondary
                         elide: Text.ElideRight
+                    }
+                    TextButton {
+                        Layout.topMargin: 8
+                        text: i18n.text("edit_info", i18n.language)
+                        subtle: true
+                        enabled: root.hasSong && root.connected
+                        onClicked: root.editMetadataRequested()
                     }
                 }
             }
         }
-
-        // Elegant Vertical Divider
-        Rectangle {
-            Layout.fillHeight: true
-            Layout.topMargin: 20
-            Layout.bottomMargin: 20
-            Layout.preferredWidth: 1
-            color: root.lineColor
-        }
-
-        // Right Column: Full-Height Immersive Lyrics
+        Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; color: root.lineColor }
         ColumnLayout {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            spacing: Theme.spaceSm
-
+            Layout.fillWidth: true; Layout.fillHeight: true
+            spacing: 12
             LyricsPanel {
                 controller: root.lyricsController
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                song: root.song
-                lyrics: root.lyrics
-                position: root.position
-                playbackRate: root.playbackRate
+                Layout.fillWidth: true; Layout.fillHeight: true
+                song: root.song; lyrics: root.lyrics
+                position: root.position; playbackRate: root.playbackRate
                 playing: root.playbackState === "playing"
                 connected: root.connected
                 onSeekRequested: pos => root.seekRequested(pos)
             }
-
-            Rectangle {
+            Label {
                 Layout.fillWidth: true
-                Layout.preferredHeight: root.errorText.length > 0 ? 32 : 0
                 visible: root.errorText.length > 0
-                color: Theme.statusErrorBg
-                radius: Theme.radiusSm
-                border.color: Theme.statusError
-                border.width: 1
-                Label {
-                    anchors.fill: parent
-                    anchors.margins: 6
-                    text: root.errorText
-                    color: Theme.statusError
-                    elide: Text.ElideRight
-                    font.pixelSize: Theme.fontCaption
-                    verticalAlignment: Text.AlignVCenter
-                }
+                text: root.errorText
+                textFormat: Text.PlainText
+                color: Theme.statusError
+                wrapMode: Text.WordWrap
+                font.pixelSize: Theme.fontCaption
             }
         }
     }

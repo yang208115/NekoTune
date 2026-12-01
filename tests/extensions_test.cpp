@@ -627,6 +627,34 @@ class ExtensionsTest final : public QObject {
         QTRY_VERIFY(!item->ready());
         QVERIFY(!item->invokeAction("focusSearch"));
     }
+    void themeDefaultsAndLegacySelections() {
+      QTemporaryDir profile;
+      const auto oldHome = qgetenv("NEKOTUNE_HOME");
+      auto restore = qScopeGuard([&] { qputenv("NEKOTUNE_HOME", oldHome); });
+      qputenv("NEKOTUNE_HOME", profile.path().toUtf8());
+      IpcClient client;
+      AppControllers app(client);
+      QCOMPARE(app.theme->selectedId(), QString("builtin/neutral"));
+      QCOMPARE(app.theme->mode(), QString("system"));
+      auto select = [&](const QString &id) {
+        emit client.eventReceived({{"event", "appearance.changed"},
+                                  {"selections", QJsonObject{{"theme", id}, {"themeLayout", ""}}}});
+      };
+      // Empty persisted selections belonged to the previous default theme.
+      select({});
+      QCOMPARE(app.theme->selectedId(), QString("builtin/yozakura"));
+      app.theme->setMode("light");
+      QCOMPARE(app.theme->tokens().value("bgCanvas").toString(), QString("#FBF8FF"));
+      select("builtin/neutral");
+      QCOMPARE(app.theme->tokens().value("bgCanvas").toString(), QString("#FAFAFB"));
+      select("builtin/yozakura");
+      AppControllers restarted(client);
+      QCOMPARE(restarted.theme->mode(), QString("light"));
+      QCOMPARE(app.theme->selectedId(), QString("builtin/yozakura"));
+      ThemeDefaults defaults;
+      QCOMPARE(defaults.defaults(false).value("bgCanvas").toString(), QString("#FAFAFB"));
+      QCOMPARE(defaults.defaults(true).value("bgCanvas").toString(), QString("#202124"));
+    }
     void themeModesAndPersistenceFailures() {
       QTemporaryDir profile;
       const auto oldHome = qgetenv("NEKOTUNE_HOME");
@@ -636,12 +664,14 @@ class ExtensionsTest final : public QObject {
       IpcClient client;
       AppControllers app(client);
       auto *theme = app.theme;
-      QCOMPARE(theme->items().size(), 3);
-      QCOMPARE(theme->tokens().value("bgCanvas").toString(), "#0E0D14");
+      QCOMPARE(theme->items().size(), 4);
+      QCOMPARE(theme->selectedId(), "builtin/neutral");
+      QCOMPARE(theme->mode(), "system");
+      QCOMPARE(theme->tokens().value("bgCanvas").toString(), theme->isDark() ? "#202124" : "#FAFAFB");
       theme->setMode("light");
       QVERIFY(!theme->isDark());
       QCOMPARE(AppPaths::setting("unrelated").toInt(), 42);
-      QCOMPARE(theme->tokens().value("bgCanvas").toString(), "#FBF8FF");
+      QCOMPARE(theme->tokens().value("bgCanvas").toString(), "#FAFAFB");
       {
         AppControllers restarted(client);
         QCOMPARE(restarted.theme->mode(), "light");
@@ -888,7 +918,7 @@ class ExtensionsTest final : public QObject {
       }
       QTRY_VERIFY_WITH_TIMEOUT(window->isVisible(), 15000);
       const bool fallback = kind == "missing" || kind == "disabled" || kind == "safe" || kind == "offline";
-      QCOMPARE(firstTheme, fallback ? QString("builtin/yozakura") : selected);
+      QCOMPARE(firstTheme, kind == "offline" ? QString("builtin/neutral") : fallback ? QString("builtin/yozakura") : selected);
       QCOMPARE(firstColor, QColor(app.theme->tokens().value("bgCanvas").toString()));
       QCOMPARE(firstShell, kind == "shell" || kind == "worker");
       if (firstShell) QVERIFY(nativeLoads.isEmpty());
@@ -1018,7 +1048,7 @@ class ExtensionsTest final : public QObject {
       window->resize(1100, 760);
       window->show();
       client.connectBackend();
-      QTRY_COMPARE(app.theme->items().size(), 7);
+      QTRY_COMPARE(app.theme->items().size(), 8);
       QVERIFY(!window->findChild<QObject *>("themeTestPlayer"));
       QVERIFY(!visualItem(window->contentItem(), "themeTestBackground"));
       QSignalSpy trust(app.theme, &ThemeController::trustRequested);
@@ -1192,7 +1222,7 @@ class ExtensionsTest final : public QObject {
       recoveryWindow->setProperty("appearance", true);
       recoveryWindow->resize(760, 580);
       recoveryWindow->show();
-      QCOMPARE(recoveryWindow->color(), QColor("#0E0D14"));
+      QCOMPARE(recoveryWindow->color(), QColor("#202124"));
       QTRY_VERIFY(visualItem(recoveryWindow->contentItem(),
                              "themeCard_builtin/yozakura"));
       if (!screenshots.isEmpty()) {
@@ -1262,7 +1292,7 @@ class ExtensionsTest final : public QObject {
       qunsetenv("NEKOTUNE_SAFE_MODE");
       app.theme->removeTheme("test.theme/default");
       QTRY_COMPARE(app.theme->selectedId(), "builtin/yozakura");
-      QTRY_COMPARE(app.theme->items().size(), 4);
+      QTRY_COMPARE(app.theme->items().size(), 5);
       QCOMPARE(app.extensions->selections().value("bottomPlayer").toString(),
                "example.custom-ui/player");
       QTRY_VERIFY(slot->property("ready").toBool());
@@ -1361,7 +1391,7 @@ class ExtensionsTest final : public QObject {
       window->resize(1100, 760);
       window->show();
       client.connectBackend();
-      QTRY_COMPARE(app.theme->items().size(), 5);
+      QTRY_COMPARE(app.theme->items().size(), 6);
       app.theme->setMode("dark");
       auto idle = [&] { QTRY_VERIFY(!app.theme->busy()); };
       auto comboPlayer = [&] {
@@ -1460,7 +1490,8 @@ class ExtensionsTest final : public QObject {
       idle();
       app.theme->reset();
       QTRY_COMPARE(app.theme->layoutSelectedId(), QString());
-      QCOMPARE(app.theme->selectedId(), QString("builtin/yozakura"));
+      QCOMPARE(app.theme->selectedId(), QString("builtin/neutral"));
+      QCOMPARE(app.theme->mode(), QString("system"));
       QTRY_VERIFY(!comboPlayer());
       QVERIFY2(qmlWarnings.isEmpty(), qPrintable(qmlWarnings.join('\n')));
       window->close();
@@ -1527,7 +1558,7 @@ class ExtensionsTest final : public QObject {
       IpcClient client;
       AppControllers app(client);
       client.connectBackend();
-      QTRY_COMPARE(app.theme->items().size(), 4);
+      QTRY_COMPARE(app.theme->items().size(), 5);
       app.theme->setMode("dark");
       QSignalSpy trust(app.theme, &ThemeController::trustRequested);
       app.theme->selectTheme("test.wallpaper/default");
@@ -1647,7 +1678,7 @@ class ExtensionsTest final : public QObject {
       window->resize(1100, 760);
       window->show();
       client.connectBackend();
-      QTRY_COMPARE(app.theme->items().size(), 5);
+      QTRY_COMPARE(app.theme->items().size(), 6);
       app.theme->setMode("dark");
       auto idle = [&] { QTRY_VERIFY(!app.theme->busy()); };
       auto trustPlayer = [&] {
@@ -1743,6 +1774,7 @@ class ExtensionsTest final : public QObject {
         }
         IpcClient client;
         AppControllers controllers(client);
+        controllers.theme->setMode("dark");
         I18n translator;
         QQmlApplicationEngine engine;
         engine.rootContext()->setContextProperty("controllers", &controllers);
@@ -1827,7 +1859,7 @@ class ExtensionsTest final : public QObject {
         QVERIFY(recoveryWindow);
         recoveryWindow->resize(760, 580);
         recoveryWindow->show();
-        QCOMPARE(recoveryWindow->color(), QColor("#0E0D14"));
+        QCOMPARE(recoveryWindow->color(), QColor("#202124"));
         if (!screenshots.isEmpty()) {
             QTest::qWait(180);
             QVERIFY(recoveryWindow->grabWindow().save(screenshots + "/extension-recovery-narrow.png"));

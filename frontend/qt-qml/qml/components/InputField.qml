@@ -15,7 +15,7 @@ TextField {
     selectByMouse: true
     background: Rectangle {
         radius: Theme.radiusSm
-        color: Theme.bgSurface
+        color: field.enabled ? Theme.bgSurface : Theme.bgCanvas
         border.color: field.activeFocus ? Theme.accentPrimary : Theme.borderControl
         border.width: field.activeFocus ? 2 : 1
     }

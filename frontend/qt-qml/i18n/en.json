@@ -640,5 +640,18 @@
   "storage_phase_recovering": "Recovering interrupted imports",
   "storage_phase_cleaning_rollback": "Removing pre-restore copy",
   "storage_restore_details": "Backup version %1 · Total size %2 MiB",
-  "storage_missing_objects": "Missing audio objects:"
+  "storage_missing_objects": "Missing audio objects:",
+  "desktop_local_player": "Local music player",
+  "desktop_your_music": "Your music",
+  "desktop_disconnected": "Playback service disconnected",
+  "desktop_library_hint": "Browse, organize and play your local music",
+  "desktop_history_hint": "Explore your listening history",
+  "desktop_sources_hint": "Find music with your enabled source extensions",
+  "desktop_settings_hint": "Manage playback, storage and desktop preferences",
+  "desktop_appearance_hint": "Choose colors, color mode and interface",
+  "desktop_extensions_hint": "Manage music sources, themes and extensions",
+  "desktop_search_library": "Search your library",
+  "desktop_track_title": "Title",
+  "desktop_artist": "Artist",
+  "desktop_play_count": "Play count"
 }

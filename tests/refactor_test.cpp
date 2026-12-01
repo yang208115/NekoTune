@@ -1523,6 +1523,8 @@ class RefactorTest final : public QObject {
         home->setProperty("contentY", 40);
         QVERIFY(QMetaObject::invokeMethod(root, "openNowPlaying"));
         QVERIFY(root->property("nowPlayingOpen").toBool());
+        coverWindow->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(coverWindow));
         QTest::keyClick(coverWindow, Qt::Key_Escape);
         QTRY_VERIFY(!root->property("nowPlayingOpen").toBool());
         QCOMPARE(root->property("viewMode").toString(), QString("home"));
@@ -1645,6 +1647,8 @@ class RefactorTest final : public QObject {
         controllers.library->toggleTag(tag);
         QTRY_COMPARE(controllers.library->filteredSongs()->count(), 1);
         controllers.library->setSelectedTagIds({});
+        const auto reviewMode = qEnvironmentVariable("NEKOTUNE_UI_COLOR_MODE");
+        if (!reviewMode.isEmpty()) controllers.theme->setMode(reviewMode);
         const auto homeScreenshot = qEnvironmentVariable("NEKOTUNE_HOME_SCREENSHOT");
         const auto screenshot = homeScreenshot.isEmpty() ? qEnvironmentVariable("NEKOTUNE_TEST_SCREENSHOT") : homeScreenshot;
         if (!screenshot.isEmpty()) {
@@ -1708,8 +1712,9 @@ class RefactorTest final : public QObject {
                                           Q_ARG(QVariant, QVariant(id)));
                 return item.value<QObject *>();
             };
-            auto *onlinePage = loadedPage("music_sources");
-            QVERIFY(onlinePage);
+            root->setProperty("viewMode", "music_sources");
+            QObject *onlinePage = nullptr;
+            QTRY_VERIFY((onlinePage = loadedPage("music_sources")));
             auto *online = onlinePage;
             QVERIFY(online);
             QVariantList results;
@@ -1718,7 +1723,7 @@ class RefactorTest final : public QObject {
                                            {"artist", artists[index]},
                                            {"hash", QString("fixture-%1").arg(index)},
                                            {"duration_ms", 210000}});
-            online->setProperty("results", results);
+            online->setProperty("tracks", results);
             for (const QString language : {"zh", "en"}) {
                 translator.setLanguage(language);
                 if (!homeScreenshot.isEmpty() && language == "en") {
@@ -1802,7 +1807,8 @@ class RefactorTest final : public QObject {
             root->setProperty("viewMode", homeScreenshot.isEmpty() ? "library" : "home");
             home->setProperty("contentY", 0);
             QTest::qWait(100);
-            QVERIFY(window->grabWindow().save(homeScreenshot.isEmpty() ? screenshot : screenshot + ".png"));
+            const auto finalScreenshot = screenshot.endsWith(".png") ? screenshot : screenshot + ".png";
+            QVERIFY(window->grabWindow().save(finalScreenshot));
         }
         runtime.stop();
         QTRY_VERIFY(!client.connected());

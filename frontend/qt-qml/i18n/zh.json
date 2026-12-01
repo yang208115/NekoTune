@@ -640,5 +640,18 @@
   "storage_phase_recovering": "恢复未完成的导入",
   "storage_phase_cleaning_rollback": "清理恢复前副本",
   "storage_restore_details": "备份版本 %1 · 总大小 %2 MiB",
-  "storage_missing_objects": "缺失的音频对象："
+  "storage_missing_objects": "缺失的音频对象：",
+  "desktop_local_player": "本地音乐播放器",
+  "desktop_your_music": "我的音乐",
+  "desktop_disconnected": "播放服务已断开",
+  "desktop_library_hint": "浏览、整理和播放本地音乐",
+  "desktop_history_hint": "查看你的收听记录",
+  "desktop_sources_hint": "通过已启用的音源扩展查找音乐",
+  "desktop_settings_hint": "管理播放、存储与桌面偏好",
+  "desktop_appearance_hint": "选择配色、明暗模式与界面",
+  "desktop_extensions_hint": "管理音乐来源、主题与扩展功能",
+  "desktop_search_library": "搜索本地音乐",
+  "desktop_track_title": "歌曲",
+  "desktop_artist": "歌手",
+  "desktop_play_count": "播放次数"
 }

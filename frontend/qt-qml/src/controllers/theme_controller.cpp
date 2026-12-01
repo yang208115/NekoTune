@@ -71,14 +71,20 @@ void ThemeController::presentWindow(QQuickWindow *window) {
   timer->start();
 }
 QVariantMap ThemeDefaults::defaults(bool dark) const {
-  return nekotune::themes::baseTokens(themeCatalog(), dark);
+  const auto catalog = themeCatalog();
+  for (const auto &value : catalog.value("themes").toList()) {
+    const auto theme = value.toMap();
+    if (theme.value("id").toString() == QLatin1String("builtin/neutral"))
+      return nekotune::themes::resolveThemeTokens(catalog, theme, dark);
+  }
+  return nekotune::themes::baseTokens(catalog, dark);
 }
 
 ThemeController::ThemeController(IpcClient &client,
                                  ExtensionsController &extensions)
     : m_client(client), m_extensions(extensions) {
   m_catalog = themeCatalog();
-  m_mode = nekotune::AppPaths::setting("theme_mode").toString("dark");
+  m_mode = nekotune::AppPaths::setting("theme_mode").toString("system");
   m_reducedMotion =
       nekotune::AppPaths::setting("reduced_motion").toBool(false);
   if (m_mode != "light" && m_mode != "dark" && m_mode != "system")
@@ -109,7 +115,12 @@ bool ThemeController::safeMode() const {
 bool ThemeController::connected() const { return m_client.connected(); }
 QString ThemeController::selectedId() const {
   const auto id = m_extensions.selections().value("theme").toString();
-  return id.isEmpty() ? QStringLiteral("builtin/yozakura") : id;
+  // Empty legacy selections meant Yozakura; an untouched profile uses Neutral.
+  if (!id.isEmpty())
+    return id;
+  return m_extensions.selections().contains("theme")
+             ? QStringLiteral("builtin/yozakura")
+             : QStringLiteral("builtin/neutral");
 }
 QString ThemeController::layoutSelectedId() const {
   const auto selections = m_extensions.selections();
@@ -318,8 +329,7 @@ void ThemeController::applySelection(const QString &appearance,
                                      const QString &layout, Completion done) {
   // Always write both keys so a later single-part change never falls back to
   // the legacy "layout follows appearance" rule.
-  const auto stored =
-      appearance == QLatin1String("builtin/yozakura") ? QString() : appearance;
+  const auto stored = appearance;
   request("appearance.select",
           {{"selections",
             QVariantMap{{"theme", stored}, {"themeLayout", layout}}}},
@@ -394,7 +404,7 @@ void ThemeController::selectWallpaper(const QString &id, bool trusted) {
 void ThemeController::resetAppearance() {
   if (busy())
     return;
-  applySelection({}, layoutSelectedId());
+  applySelection(QStringLiteral("builtin/neutral"), layoutSelectedId());
 }
 void ThemeController::resetLayout() {
   if (busy())
@@ -452,8 +462,8 @@ void ThemeController::removeTheme(const QString &id) {
 void ThemeController::reset() {
   if (busy())
     return;
-  applySelection({}, {}, [this](const QVariantMap &, const QString &error) {
+  applySelection(QStringLiteral("builtin/neutral"), {}, [this](const QVariantMap &, const QString &error) {
     if (error.isEmpty())
-      setMode("dark");
+      setMode("system");
   });
 }

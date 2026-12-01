@@ -14,12 +14,13 @@ Item {
     signal editRequested(var song)
     signal newTagRequested()
     signal editTagRequested(var tag)
-    function focusSearch() { panel.focusSearch() }
+    function focusSearch() { page.shell.focusGlobalSearch() }
     LibraryPanel {
         id: panel
+        externalSearch: true
         objectName: "libraryPanel"
         anchors.fill: parent
-        anchors.margins: 20
+        anchors.margins: 24
         controller: page.controllers.library
         storage: page.controllers.storage || null
         connected: page.transport.connected

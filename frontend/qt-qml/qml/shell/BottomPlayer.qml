@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -14,8 +15,9 @@ Rectangle {
     signal editRequested(var song)
     property bool addPending: false
     property string addError: ""
-    readonly property int leftWidth: shell.width < 1200 ? 220 : 280
+    readonly property int leftWidth: shell.width < 1200 ? 204 : 248
     readonly property int rightWidth: shell.width < 1200 ? 160 : 220
+    readonly property var playlists: shell.app && shell.app.playlists ? shell.app.playlists : null
     readonly property string coverUrl: String(shell.song.cover_url || "")
     Layout.fillWidth: true
     Layout.preferredHeight: Theme.bottomBarHeight
@@ -31,23 +33,21 @@ Rectangle {
     }
     Rectangle { anchors.top: parent.top; width: parent.width; height: 1; color: Theme.borderSubtle }
     RowLayout {
-        anchors.left: parent.left; anchors.leftMargin: 16; anchors.verticalCenter: parent.verticalCenter
+        anchors.left: parent.left; anchors.leftMargin: 16; anchors.verticalCenter: parent.verticalCenter; anchors.verticalCenterOffset: 12
         width: bar.leftWidth
         spacing: 10
         Button {
             objectName: "nowPlayingCoverButton"
-            implicitWidth: 48; implicitHeight: 48
+            implicitWidth: 40; implicitHeight: 40
             enabled: bar.shell.hasSong
             Accessible.name: bar.t("now_playing")
             background: Rectangle { color: Theme.bgSurface; radius: Theme.radiusSm }
             contentItem: Item {
-                Rectangle {
+                CoverImage {
                     anchors.fill: parent
-                    radius: Theme.radiusSm
-                    color: Theme.bgSurface
-                    clip: true
-                    SizedImage { anchors.fill: parent; source: "qrc:/artwork/default-cover.png"; fillMode: Image.PreserveAspectCrop; mipmap: true }
-                    SizedImage { objectName: "nowPlayingCover"; anchors.fill: parent; source: bar.shell.hasSong ? bar.coverUrl : ""; fillMode: Image.PreserveAspectCrop; asynchronous: true; visible: status === Image.Ready }
+                    hasSong: bar.shell.hasSong
+                    source: bar.coverUrl
+                    imageObjectName: "nowPlayingCover"
                 }
             }
             onClicked: bar.shell.openNowPlaying()
@@ -87,24 +87,35 @@ Rectangle {
             onClicked: songMenu.openAt(songMore)
         }
     }
-    ColumnLayout {
+    Item {
         objectName: "transportControls"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.verticalCenter: parent.verticalCenter
-        // Reserve the larger side-column width on both sides to keep transport controls centered.
-        // Using separate left/right subtraction would shift the visual center as metadata width changes.
-        // The maximum central width keeps the timeline bounded on large windows.
-        width: Math.min(640, bar.width - 2 * (Math.max(bar.leftWidth, bar.rightWidth) + 32))
-        spacing: Theme.spaceXs
+        anchors.verticalCenterOffset: 12
+        width: Math.min(480, bar.width - 2 * (Math.max(bar.leftWidth, bar.rightWidth) + 32))
+        height: 44
         RowLayout {
-            Layout.alignment: Qt.AlignHCenter
-            spacing: Theme.spaceLg
+            anchors.centerIn: parent
+            spacing: 10
+            PlaybackModeButton {
+                translator: bar.translator
+                controllers: bar.shell.app && bar.shell.app.extensions ? bar.shell.app : null
+                hostWindow: bar.shell
+                playbackMode: bar.controller && bar.controller.playbackMode !== undefined ? bar.controller.playbackMode : "sequential"
+                shuffleStrategies: bar.controller && bar.controller.shuffleStrategies !== undefined ? bar.controller.shuffleStrategies : []
+                shuffleStrategy: bar.controller && bar.controller.shuffleStrategy !== undefined ? bar.controller.shuffleStrategy : "shuffle_bag"
+                effectiveShuffleStrategy: bar.controller && bar.controller.effectiveShuffleStrategy !== undefined ? bar.controller.effectiveShuffleStrategy : "shuffle_bag"
+                shuffleSettings: bar.shell.app && bar.shell.app.extensions ? bar.shell.app.extensions.settingsPages : []
+                enabled: bar.shell.transport.connected
+                onModeRequested: mode => bar.controller.setPlaybackMode(mode)
+                onStrategyRequested: id => bar.controller.setShuffleStrategy(id)
+            }
             IconButton { objectName: "previousTrackButton"; kind: "previous"; tooltipText: bar.t("previous"); enabled: bar.shell.transport.connected && bar.shell.queue.length > 0; onClicked: bar.controller.previous() }
             IconButton {
                 objectName: "mainPlayButton"
                 kind: bar.shell.isPlaying ? "pause" : "play"
                 tooltipText: bar.t(bar.shell.isPlaying ? "pause" : "play")
-                implicitWidth: 48; implicitHeight: 48; iconSize: 26; cornerRadius: 24
+                implicitWidth: 42; implicitHeight: 42; iconSize: 22; cornerRadius: Theme.radiusMd
                 fillColor: Theme.accentPrimary; hoverColor: Theme.accentHover; pressedColor: Theme.accentPressed
                 glyphColor: Theme.textOnAccent; hoverGlyphColor: Theme.textOnAccent
                 enabled: bar.shell.transport.connected && (bar.shell.hasSong || bar.shell.queue.length > 0)
@@ -113,13 +124,16 @@ Rectangle {
             IconButton { objectName: "nextTrackButton"; kind: "next"; tooltipText: bar.t("next"); enabled: bar.shell.transport.connected && bar.shell.queue.length > 0; onClicked: bar.controller.next() }
             PlaybackRateButton {
                 translator: bar.translator
-                playbackRate: bar.controller.playbackRate === undefined ? 1.0 : bar.controller.playbackRate
-                enabled: bar.shell.transport.connected && Boolean(bar.controller.playbackRateSupported)
+                playbackRate: bar.controller && bar.controller.playbackRate !== undefined ? bar.controller.playbackRate : 1.0
+                enabled: bar.shell.transport.connected && Boolean(bar.controller && bar.controller.playbackRateSupported)
                 onRateRequested: rate => bar.controller.setPlaybackRate(rate)
             }
         }
-        RowLayout {
-            Layout.fillWidth: true
+    }
+    RowLayout {
+            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+            anchors.leftMargin: 16; anchors.rightMargin: 16
+            height: 24
             spacing: Theme.spaceSm
             Label { Layout.preferredWidth: 40; text: bar.formatTime(timeline.pressed ? timeline.valueAt(timeline.position) : timeline.value, false); color: Theme.textMuted; font.pixelSize: Theme.fontCaption; horizontalAlignment: Text.AlignRight }
             // The time label above follows the handle's preview while pressed, not stale backend position.
@@ -129,18 +143,19 @@ Rectangle {
                 id: timeline; objectName: "playbackSeekSlider"
                 Layout.fillWidth: true
                 duration: bar.shell.duration; playbackPosition: bar.shell.position
+                enabled: bar.shell.transport.connected && duration > 0
+                    && (bar.controller && (!bar.controller.capabilities || bar.controller.capabilities.can_seek !== false))
                 onSeekRequested: value => bar.controller.seek(value)
                 Accessible.name: bar.t("playback_progress")
             }
             Label { Layout.preferredWidth: 40; text: bar.formatTime(bar.shell.duration, true); color: Theme.textMuted; font.pixelSize: Theme.fontCaption }
         }
-    }
     Item {
         id: rightControls
         objectName: "playerSecondaryControls"
-        anchors.right: parent.right; anchors.rightMargin: 16; anchors.verticalCenter: parent.verticalCenter
+        anchors.right: parent.right; anchors.rightMargin: 16; anchors.verticalCenter: parent.verticalCenter; anchors.verticalCenterOffset: 12
         width: bar.rightWidth
-        height: 80
+        height: 64
         // Two rows keep the volume hit area and view buttons clear of each other within the 160–220px column.
         RowLayout {
             anchors.left: parent.left
@@ -165,6 +180,7 @@ Rectangle {
             width: implicitWidth
             spacing: Theme.spaceXs
             AudioOutputButton {
+                implicitHeight: 28
                 controller: bar.shell.app ? bar.shell.app.audioOutput || null : null
                 translator: bar.translator; connected: bar.shell.transport.connected
             }
@@ -172,7 +188,7 @@ Rectangle {
                 id: windowModesButton
                 objectName: "windowModesButton"
                 kind: "mini"; tooltipText: bar.t("window_modes")
-                implicitWidth: 32
+                implicitWidth: 32; implicitHeight: 28
                 visible: Boolean(bar.shell.windowModes)
                 onClicked: windowModesMenu.openAt(windowModesButton)
             }
@@ -193,6 +209,7 @@ Rectangle {
             }
             IconButton {
                 objectName: "nowPlayingButton"
+                implicitHeight: 28
                 kind: "lyrics"; tooltipText: bar.t("now_playing")
                 glyphColor: bar.shell.nowPlayingOpen ? Theme.accentPrimary : Theme.textMuted
                 enabled: bar.shell.hasSong
@@ -202,7 +219,7 @@ Rectangle {
                 id: queueToggle
                 objectName: "queueToggleButton"
                 hoverEnabled: true
-                implicitHeight: Theme.iconButtonSize
+                implicitHeight: 28
                 implicitWidth: queueContent.implicitWidth + Theme.spaceSm * 2
                 Accessible.role: Accessible.Button
                 Accessible.name: bar.t("queue") + " (" + bar.shell.queue.length + ")"
@@ -262,22 +279,22 @@ Rectangle {
             Label { text: bar.t("add_to_playlist"); color: Theme.textPrimary; font.pixelSize: Theme.fontDialogTitle }
             ListView {
                 Layout.fillWidth: true; Layout.fillHeight: true; clip: true
-                model: bar.shell.app.playlists.model
+                model: bar.playlists ? bar.playlists.model : null
                 ScrollBar.vertical: ScrollBar {}
                 delegate: TextButton {
                     required property var modelData
                     width: ListView.view.width; text: modelData.name; subtle: true
                     enabled: !bar.addPending && bar.shell.transport.connected
-                    onClicked: { bar.addPending = true; bar.shell.app.playlists.managePlaylist("add", {id: Number(modelData.id), song_id: Number(bar.shell.song.song_id)}) }
+                    onClicked: { bar.addPending = true; bar.playlists.managePlaylist("add", {id: Number(modelData.id), song_id: Number(bar.shell.song.song_id)}) }
                 }
-                Label { width: parent.width; anchors.centerIn: parent; wrapMode: Text.WordWrap; visible: bar.shell.app.playlists.model.count === 0; text: bar.t("no_playlists"); color: Theme.textMuted }
+                Label { width: parent.width; anchors.centerIn: parent; wrapMode: Text.WordWrap; visible: (!bar.playlists || bar.playlists.model.count === 0); text: bar.t("no_playlists"); color: Theme.textMuted }
             }
             Label { Layout.fillWidth: true; text: bar.addError; visible: Boolean(bar.addError); color: Theme.statusError; wrapMode: Text.WordWrap; textFormat: Text.PlainText }
             TextButton { Layout.alignment: Qt.AlignRight; text: bar.t("cancel"); subtle: true; enabled: !bar.addPending; onClicked: picker.close() }
         }
     }
     Connections {
-        target: bar.shell.app.playlists
+        target: bar.playlists
         function onRequestSucceeded(method) { if (method === "playlist.add" && bar.addPending) { bar.addPending = false; picker.close() } }
         function onRequestFailed(method, message) { if (method === "playlist.add" && bar.addPending) { bar.addPending = false; bar.addError = message } }
     }

@@ -38,8 +38,9 @@ Rectangle {
     signal activated()
     signal playClicked()
     signal actionRequested(string action)
-    height: Math.max(Theme.songRowHeight, trackMetadata.implicitHeight + Theme.spaceMd * 2, Theme.songThumbnailSize + Theme.spaceSm * 2)
-    radius: Theme.radiusMd
+    height: implicitHeight
+    implicitHeight: Math.max(Theme.songRowHeight, trackMetadata.implicitHeight + 12, Theme.songThumbnailSize + 12)
+    radius: Theme.radiusSm
     color: (selected || current) ? Theme.bgSelected : hover.hovered ? Theme.bgHover : "transparent"
     border.color: "transparent"
     activeFocusOnTab: true
@@ -173,7 +174,7 @@ Rectangle {
             Layout.fillWidth: true
             Layout.preferredWidth: 3
             Layout.minimumWidth: 0
-            spacing: Theme.spaceXs
+            spacing: 2
             Label {
                 Layout.fillWidth: true
                 text: row.song.title || i18n.text("untitled", i18n.language)
@@ -185,6 +186,7 @@ Rectangle {
             }
             ArtistNames {
                 objectName: "trackArtists"
+                visible: !row.showAlbum
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 summarizeOverflow: row.compact
@@ -195,6 +197,17 @@ Rectangle {
                 color: row.available ? Theme.textMuted : Theme.statusWarning
                 font.pixelSize: Theme.fontCaption
             }
+        }
+        ArtistNames {
+            objectName: "trackArtistColumn"
+            visible: row.showAlbum
+            Layout.fillWidth: true; Layout.preferredWidth: 2; Layout.minimumWidth: 0
+            summarizeOverflow: true
+            remainingTextTemplate: i18n.text("additional_artists", i18n.language)
+            artist: row.available ? String(row.song.artist || "") : ""
+            fallbackText: i18n.text(row.available ? "unknown_artist" : "file_unavailable", i18n.language)
+            color: row.available ? Theme.textSecondary : Theme.statusWarning
+            font.pixelSize: Theme.fontBodySecondary
         }
         Label {
             objectName: "trackAlbum"
@@ -210,6 +223,8 @@ Rectangle {
         }
         Label {
             objectName: "trackPlayCount"
+            Layout.preferredWidth: 80
+            horizontalAlignment: Text.AlignRight
             visible: row.showPlayCount
             text: i18n.text("library_play_count", i18n.language).replace("%1", Number(row.song.play_count || 0))
             color: Theme.textMuted
