@@ -1,6 +1,8 @@
 #include "support/media_audio.h"
 #include "support/store_fixture.h"
 #include "app_paths.h"
+#include "controllers/lyrics_controller.h"
+#include "domain/lyrics/krc_parser.h"
 #include "platform/linux/mpris_service.h"
 #include "runtime/backend_runtime.h"
 #include <QDBusArgument>
@@ -34,6 +36,7 @@ class MprisTest final : public QObject {
     std::unique_ptr<BackendRuntime> m_runtime;
     std::unique_ptr<IpcClient> m_client;
     std::unique_ptr<PlaybackController> m_playback;
+    std::unique_ptr<LyricsController> m_lyrics;
     std::unique_ptr<SystemMediaBridge> m_bridge;
     std::unique_ptr<MprisService> m_service;
     MediaAudio *m_audio = nullptr;
@@ -86,7 +89,8 @@ class MprisTest final : public QObject {
         QVERIFY2(m_runtime->start(), qPrintable(m_runtime->errorString()));
         m_client = std::make_unique<IpcClient>();
         m_playback = std::make_unique<PlaybackController>(*m_client);
-        m_bridge = std::make_unique<SystemMediaBridge>(*m_client, *m_playback);
+        m_lyrics = std::make_unique<LyricsController>(*m_client);
+        m_bridge = std::make_unique<SystemMediaBridge>(*m_client, *m_playback, m_lyrics.get());
         m_service = std::make_unique<MprisService>(*m_bridge);
         QTRY_VERIFY(m_bridge->ready());
         if (QTest::currentTestFunction() == QByteArray("withoutSessionBus")) return;
@@ -99,7 +103,7 @@ class MprisTest final : public QObject {
         m_changes.clear(); m_seeks.clear();
     }
     void cleanup() {
-        m_service.reset(); m_bridge.reset(); m_playback.reset(); m_client.reset(); m_runtime.reset();
+        m_service.reset(); m_bridge.reset(); m_lyrics.reset(); m_playback.reset(); m_client.reset(); m_runtime.reset();
         QDBusConnection::disconnectFromBus(QStringLiteral("mpris-test-peer"));
         m_directory.reset(); m_audio = nullptr;
     }
@@ -383,6 +387,89 @@ class MprisTest final : public QObject {
         m_bridge->request("player.play", {}, [&](const QString &error) { QVERIFY(error.isEmpty()); done = true; });
         QTRY_VERIFY(done);
         QTRY_COMPARE(m_playback->state(), "playing");
+    }
+    void lyricsMetadataPriorityAndTrackIsolation() {
+        const auto krcBytes = QByteArray::fromBase64(
+            "a3JjMTjb6lmXhn4OfBi4yEQcISJrCUzGbAZERyO2laxA9/"
+            "4AI+cCEzSSFye2p6u+XX0OCkJTVkFeO6zTtiHUiRajK3JZRphRTodSJ3jhjTng0hPUV+Y=");
+        const auto decodedKrc = KrcParser::decode(krcBytes);
+        QVERIFY(decodedKrc.has_value());
+
+        auto writeSidecar = [](const QString &path, const QByteArray &content) {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(content), content.size());
+        };
+        const QString krcAudio = m_directory->filePath("track_krc.wav");
+        const QString lrcAudio = m_directory->filePath("track_lrc.wav");
+        const QString plainAudio = m_directory->filePath("track_plain.wav");
+        const QString silentAudio = m_directory->filePath("track_none.wav");
+        writeSidecar(m_directory->filePath("track_krc.krc"), krcBytes);
+        writeSidecar(m_directory->filePath("track_krc.lrc"), "[00:01.00]Fallback LRC");
+        writeSidecar(m_directory->filePath("track_lrc.lrc"), "[00:02.00]Only LRC");
+
+        m_runtime->stop();
+        QTRY_VERIFY(!m_bridge->ready());
+        {
+            StoreFixture store;
+            const auto krcSong = store.library.importFile({krcAudio, "hash-krc", "KRC Song", 30000}, "KRC Song", "Artist");
+            const auto lrcSong = store.library.importFile({lrcAudio, "hash-lrc", "LRC Song", 30000}, "LRC Song", "Artist");
+            const auto plainSong = store.library.importFile({plainAudio, "hash-plain", "Plain Song", 30000}, "Plain Song", "Artist");
+            const auto noneSong = store.library.importFile({silentAudio, "hash-none", "Silent Song", 30000}, "Silent Song", "Artist");
+            QVERIFY(krcSong && lrcSong && plainSong && noneSong);
+            QVERIFY(store.updateMetadata(plainSong.value().id, "Plain Song", "Artist", "Line one\nLine two"));
+            QVERIFY(store.saveQueue({{{krcAudio, krcSong.value().id},
+                                      {lrcAudio, lrcSong.value().id},
+                                      {plainAudio, plainSong.value().id},
+                                      {silentAudio, noneSong.value().id}},
+                                     0}));
+        }
+        m_changes.clear();
+        QVERIFY(m_runtime->start());
+        QTRY_VERIFY(m_bridge->ready());
+        QTRY_COMPARE(m_service->serviceName(), baseName);
+
+        QTRY_COMPARE(qdbus_cast<QVariantMap>(property("Metadata")).value("xesam:asText").toString(), *decodedKrc);
+        QCOMPARE(qdbus_cast<QVariantMap>(property("Metadata")).value("xesam:asText").metaType(),
+                 QMetaType::fromType<QString>());
+
+        m_changes.clear();
+        QCOMPARE(control("Next").type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(qdbus_cast<QVariantMap>(property("Metadata")).value("xesam:title").toString(), "LRC Song");
+        QTRY_COMPARE(qdbus_cast<QVariantMap>(property("Metadata")).value("xesam:asText").toString(),
+                     QStringLiteral("[00:02.00]Only LRC"));
+        QTRY_VERIFY(std::any_of(m_changes.cbegin(), m_changes.cend(), [](const auto &change) {
+            return qdbus_cast<QVariantMap>(change.value("Metadata")).value("xesam:asText").toString() ==
+                   QStringLiteral("[00:02.00]Only LRC");
+        }));
+
+        QCOMPARE(control("Next").type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(qdbus_cast<QVariantMap>(property("Metadata")).value("xesam:title").toString(), "Plain Song");
+        QTRY_COMPARE(qdbus_cast<QVariantMap>(property("Metadata")).value("xesam:asText").toString(),
+                     QStringLiteral("Line one\nLine two"));
+
+        QCOMPARE(control("Next").type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(qdbus_cast<QVariantMap>(property("Metadata")).value("xesam:title").toString(), "Silent Song");
+        QVERIFY(!qdbus_cast<QVariantMap>(property("Metadata")).contains("xesam:asText"));
+
+        QJsonObject instrumentalDoc;
+        instrumentalDoc.insert("instrumental", true);
+        instrumentalDoc.insert("krc_text", *decodedKrc);
+        QJsonObject instrumentalLyrics;
+        instrumentalLyrics.insert("track_id", "hash-none");
+        instrumentalLyrics.insert("state", "instrumental");
+        instrumentalLyrics.insert("document", instrumentalDoc);
+        QJsonObject instrumentalEvent;
+        instrumentalEvent.insert("event", "lyrics.changed");
+        instrumentalEvent.insert("lyrics", instrumentalLyrics);
+        emit m_client->eventReceived(instrumentalEvent);
+        QTest::qWait(20);
+        QVERIFY(!qdbus_cast<QVariantMap>(property("Metadata")).contains("xesam:asText"));
+
+        bool cleared = false;
+        m_client->request("queue.clear", {}, [&](const auto &, const auto &error) { QVERIFY(error.isEmpty()); cleared = true; });
+        QTRY_VERIFY(cleared);
+        QTRY_VERIFY(qdbus_cast<QVariantMap>(property("Metadata")).isEmpty());
     }
 };
 QTEST_GUILESS_MAIN(MprisTest)

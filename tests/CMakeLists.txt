@@ -80,7 +80,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         progressSignalsAndDeferredSeekConfirmation unavailableOutputAndMetadataClear collisionAndCleanup
         disconnectReconnectChangesTrackIdentity raiseAndQuitRequests commandTimeoutAndLateReply
         ipcValidationAndLegacyNavigation playerctlInteroperability backendFailureRetainsSelection
-        pendingCommandDisconnectDoesNotReplay)
+        pendingCommandDisconnectDoesNotReplay lyricsMetadataPriorityAndTrackIsolation)
     nekotune_add_qt_test(NAME nekotune_mpris_without_bus_test COMMAND nekotune_mpris_test withoutSessionBus)
     set_tests_properties(nekotune_mpris_without_bus_test PROPERTIES
         ENVIRONMENT "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/nekotune-test-bus")

@@ -204,6 +204,9 @@ void LyricsTest::krcDecodeAndPriority() {
     service.load(query(), audio, QStringLiteral("Custom"), 1, true);
     QCOMPARE(state.value(QStringLiteral("document")).toObject().value(QStringLiteral("format")).toString(),
              QStringLiteral("krc"));
+    QCOMPARE(state.value(QStringLiteral("document")).toObject().value(QStringLiteral("krc_text")).toString(),
+             *decoded);
+    QVERIFY(state.value(QStringLiteral("document")).toObject().value(QStringLiteral("lrc_text")).toString().isEmpty());
     QCOMPARE(state.value(QStringLiteral("document"))
                  .toObject()
                  .value(QStringLiteral("lines"))
@@ -220,6 +223,9 @@ void LyricsTest::krcDecodeAndPriority() {
     service.load(query(), audio, QStringLiteral("Custom"), 2, true);
     QCOMPARE(state.value(QStringLiteral("document")).toObject().value(QStringLiteral("format")).toString(),
              QStringLiteral("lrc"));
+    QCOMPARE(state.value(QStringLiteral("document")).toObject().value(QStringLiteral("lrc_text")).toString(),
+             QStringLiteral("[00:01]LRC"));
+    QVERIFY(state.value(QStringLiteral("document")).toObject().value(QStringLiteral("krc_text")).toString().isEmpty());
     QVERIFY(QFile::remove(lrc));
     QVERIFY(QFile::remove(krc));
     LyricsDocument cached;
@@ -322,12 +328,20 @@ void LyricsTest::plainFallbackAndInstrumental() {
     document.validate();
     QVERIFY(!document.isSynced());
     QVERIFY(!document.isEmpty());
-    QCOMPARE(toJson(document).value(QStringLiteral("plain_text")).toString(), document.plainLyrics);
+    const auto plainJson = toJson(document);
+    QCOMPARE(plainJson.value(QStringLiteral("plain_text")).toString(), document.plainLyrics);
+    QVERIFY(plainJson.value(QStringLiteral("krc_text")).toString().isEmpty());
+    QVERIFY(plainJson.value(QStringLiteral("lrc_text")).toString().isEmpty());
     document.instrumental = true;
     document.validate();
     QVERIFY(document.syncedLyrics.isEmpty());
     QVERIFY(document.plainLyrics.isEmpty());
     QVERIFY(!document.isEmpty());
+    const auto instrumentalJson = toJson(document);
+    QVERIFY(instrumentalJson.value(QStringLiteral("instrumental")).toBool());
+    QVERIFY(instrumentalJson.value(QStringLiteral("krc_text")).toString().isEmpty());
+    QVERIFY(instrumentalJson.value(QStringLiteral("lrc_text")).toString().isEmpty());
+    QVERIFY(instrumentalJson.value(QStringLiteral("plain_text")).toString().isEmpty());
 }
 
 // Ranking prefers exact normalized title/artist and compatible duration.

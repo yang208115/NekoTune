@@ -1,6 +1,7 @@
 #include "support/media_audio.h"
 #include "support/store_fixture.h"
 #include "application/playback/player_engine.h"
+#include "controllers/lyrics_controller.h"
 #include "controllers/playback_controller.h"
 #include "platform/system_media_bridge.h"
 #include "infrastructure/playback/qt_playback_backend.h"
@@ -158,6 +159,82 @@ class SystemMediaTest final : public QObject {
         QCOMPARE(bridge.durationUs(), std::numeric_limits<qint64>::max());
         playback.apply({{"song", QJsonObject{}}});
         QCOMPARE(bridge.trackId(), "/org/mpris/MediaPlayer2/TrackList/NoTrack");
+    }
+    void bridgeLyricsPriorityAndIsolation() {
+        qputenv("NEKOTUNE_SOCKET", m_dir.filePath("absent.sock").toUtf8());
+        IpcClient client;
+        PlaybackController playback(client);
+        LyricsController lyrics(client);
+        SystemMediaBridge bridge(client, playback, &lyrics);
+        QSignalSpy snapshots(&bridge, &SystemMediaBridge::snapshotChanged);
+
+        const QString krc = QStringLiteral("[0,1000]<0,500,0>Hello ");
+        const QString lrc = QStringLiteral("[00:00.00]Hello LRC");
+        const QString plain = QStringLiteral("Hello Plain");
+
+        auto emitLyrics = [&](const QString &trackId, const QString &state, const QJsonObject &doc) {
+            QJsonObject lyricsObj;
+            lyricsObj.insert("track_id", trackId);
+            lyricsObj.insert("state", state);
+            lyricsObj.insert("document", doc);
+            QJsonObject event;
+            event.insert("event", "lyrics.changed");
+            event.insert("lyrics", lyricsObj);
+            emit client.eventReceived(event);
+        };
+        auto applySong = [&](const QJsonObject &song) {
+            QJsonObject payload;
+            payload.insert("song", song);
+            playback.apply(payload);
+        };
+
+        QJsonObject songA;
+        songA.insert("queue_id", 1);
+        songA.insert("resource_key", "track-a");
+        applySong(songA);
+        QVERIFY(bridge.lyricsText().isEmpty());
+        snapshots.clear();
+
+        QJsonObject docAll;
+        docAll.insert("krc_text", krc);
+        docAll.insert("lrc_text", lrc);
+        docAll.insert("plain_text", plain);
+        emitLyrics("track-a", "ready", docAll);
+        QCOMPARE(snapshots.count(), 1);
+        QCOMPARE(bridge.lyricsText(), krc);
+
+        QJsonObject docLrc;
+        docLrc.insert("krc_text", "   \n");
+        docLrc.insert("lrc_text", lrc);
+        docLrc.insert("plain_text", plain);
+        emitLyrics("track-a", "ready", docLrc);
+        QCOMPARE(bridge.lyricsText(), lrc);
+
+        QJsonObject docPlain;
+        docPlain.insert("krc_text", "");
+        docPlain.insert("lrc_text", "");
+        docPlain.insert("plain_text", plain);
+        emitLyrics("track-a", "ready", docPlain);
+        QCOMPARE(bridge.lyricsText(), plain);
+
+        QJsonObject docInstrumental = docAll;
+        docInstrumental.insert("instrumental", true);
+        emitLyrics("track-a", "instrumental", docInstrumental);
+        QVERIFY(bridge.lyricsText().isEmpty());
+
+        QJsonObject docB;
+        docB.insert("krc_text", krc);
+        emitLyrics("track-b", "ready", docB);
+        QVERIFY(bridge.lyricsText().isEmpty());
+
+        QJsonObject songB;
+        songB.insert("queue_id", 2);
+        songB.insert("song_hash", "track-b");
+        applySong(songB);
+        QCOMPARE(bridge.lyricsText(), krc);
+
+        applySong(QJsonObject{});
+        QVERIFY(bridge.lyricsText().isEmpty());
     }
 };
 QTEST_GUILESS_MAIN(SystemMediaTest)

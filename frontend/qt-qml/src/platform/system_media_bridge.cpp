@@ -13,8 +13,9 @@ qint64 microseconds(double milliseconds) {
     return qint64(milliseconds) * 1000;
 }
 }
-SystemMediaBridge::SystemMediaBridge(IpcClient &client, PlaybackController &playback, QObject *parent)
-    : QObject(parent), m_client(client), m_playback(playback) {
+SystemMediaBridge::SystemMediaBridge(IpcClient &client, PlaybackController &playback,
+                                     LyricsController *lyrics, QObject *parent)
+    : QObject(parent), m_client(client), m_playback(playback), m_lyrics(lyrics) {
     connect(&client, &IpcClient::connectedChanged, this, [this] {
         if (!m_client.connected())
             setReady(false);
@@ -35,6 +36,8 @@ SystemMediaBridge::SystemMediaBridge(IpcClient &client, PlaybackController &play
                         &PlaybackController::positionChanged, &PlaybackController::capabilitiesChanged,
                         &PlaybackController::playbackRateChanged, &PlaybackController::playbackRateSupportedChanged})
         connect(&playback, signal, this, &SystemMediaBridge::snapshotChanged);
+    if (m_lyrics)
+        connect(m_lyrics, &LyricsController::changed, this, &SystemMediaBridge::snapshotChanged);
     connect(&playback, &PlaybackController::seeked, this, [this](qint64 position, int id) {
         if (m_ready && id == queueId())
             emit seeked(microseconds(double(position)));
@@ -55,6 +58,26 @@ QString SystemMediaBridge::playbackStatus() const {
     if (state == "playing") return QStringLiteral("Playing");
     if (state == "paused" || state == "loading") return QStringLiteral("Paused");
     return QStringLiteral("Stopped");
+}
+QString SystemMediaBridge::lyricsText() const {
+    if (!m_lyrics || queueId() <= 0)
+        return {};
+    const auto song = m_playback.song();
+    auto songTrackId = song.value(QStringLiteral("resource_key")).toString();
+    if (songTrackId.isEmpty())
+        songTrackId = song.value(QStringLiteral("song_hash")).toString();
+    const auto lyrics = m_lyrics->current();
+    if (songTrackId.isEmpty() || lyrics.value(QStringLiteral("track_id")).toString() != songTrackId)
+        return {};
+    const auto document = lyrics.value(QStringLiteral("document")).toMap();
+    if (document.isEmpty() || document.value(QStringLiteral("instrumental")).toBool())
+        return {};
+    for (const auto &field : {QStringLiteral("krc_text"), QStringLiteral("lrc_text"), QStringLiteral("plain_text")}) {
+        const auto text = document.value(field).toString();
+        if (!text.trimmed().isEmpty())
+            return text;
+    }
+    return {};
 }
 qint64 SystemMediaBridge::positionUs() const {
     if (queueId() <= 0) return 0;

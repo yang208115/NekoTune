@@ -78,6 +78,8 @@ QVariantMap MprisService::metadata() const {
         result.insert(QStringLiteral("xesam:artist"), QStringList{song.value("artist").toString()});
     if (!song.value("album").toString().isEmpty()) result.insert(QStringLiteral("xesam:album"), song.value("album"));
     if (!song.value("cover_url").toString().isEmpty()) result.insert(QStringLiteral("mpris:artUrl"), song.value("cover_url"));
+    const auto lyrics = m_bridge.lyricsText();
+    if (!lyrics.isEmpty()) result.insert(QStringLiteral("xesam:asText"), lyrics);
     return result;
 }
 QVariantMap MprisService::properties(const QString &interface) const {

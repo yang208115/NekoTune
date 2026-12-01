@@ -102,7 +102,7 @@ int main(int argc, char *argv[]) {
     IpcClient ipcClient;
     I18n i18n;
     AppControllers controllers(ipcClient);
-    SystemMediaBridge mediaBridge(ipcClient, *controllers.playback);
+    SystemMediaBridge mediaBridge(ipcClient, *controllers.playback, controllers.lyrics);
     SystemTrayController desktopIntegration(mediaBridge, i18n);
     QObject::connect(&desktopIntegration, &SystemTrayController::quitRequested, &app, &QCoreApplication::quit);
     QObject::connect(&mediaBridge, &SystemMediaBridge::raiseRequested, &desktopIntegration, &SystemTrayController::showWindow);

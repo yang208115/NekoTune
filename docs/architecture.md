@@ -140,7 +140,7 @@ Linux 下 `nekotune_frontend` 额外链接 Qt DBus；后端、领域和应用目
 
 ### 系统媒体集成
 
-`SystemMediaBridge` 位于桌面前端，消费 `PlaybackController` 的后端确认状态，使用 `IpcClient` 发送命令。Linux 的 `MprisService` 用 `QDBusVirtualObject` 实现 MPRIS 根接口、Player 接口和 Properties；协议编码与平台无关桥接分离。两个桌面入口共用此装配，独立后端不注册媒体会话。
+`SystemMediaBridge` 位于桌面前端，消费 `PlaybackController` 和 `LyricsController` 的后端确认状态，使用 `IpcClient` 发送命令。Linux 的 `MprisService` 用 `QDBusVirtualObject` 实现 MPRIS 根接口、Player 接口和 Properties，并将匹配当前曲目的歌词按「KRC 逐字歌词 → LRC → 纯文本」优先级暴露为 `Metadata["xesam:asText"]`；协议编码与平台无关桥接分离。两个桌面入口共用此装配，独立后端不注册媒体会话。
 
 `SystemTrayController` 管理原生托盘菜单、主窗口关闭与恢复。桌面入口使用 `QApplication`，通过 `desktopIntegration` 向 QML 暴露托盘可用性和关闭偏好；`close_to_tray` 通过 `AppPaths` 保存。托盘播放操作复用 `SystemMediaBridge` 的 IPC 请求与后端确认状态。有可用托盘时默认关闭仅隐藏窗口，无托盘时退出；隐藏后托盘消失会恢复窗口。托盘退出和 MPRIS Quit 统一触发应用退出，内嵌后台沿用 `aboutToQuit` 清理，分离运行的外部后台保持运行。
 

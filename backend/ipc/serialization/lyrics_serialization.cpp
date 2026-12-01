@@ -42,6 +42,8 @@ QJsonObject toJson(const LyricsDocument &document) {
             {QStringLiteral("cover_url"), document.coverUrl},
             {QStringLiteral("synced"), document.isSynced()},
             {QStringLiteral("instrumental"), document.instrumental},
+            {QStringLiteral("krc_text"), document.krcLyrics},
+            {QStringLiteral("lrc_text"), document.syncedLyrics},
             {QStringLiteral("plain_text"), document.plainLyrics},
             {QStringLiteral("lines"), lines}};
 }
