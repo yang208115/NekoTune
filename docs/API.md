@@ -233,6 +233,8 @@ Linux MPRIS 的 `Rate` 为只读实际速度，变化发送 `PropertiesChanged`�
 
 正常切换不重新加载音源，保留进度、音量和播放状态。当前实际输出设备消失时暂停并清除待播放意图，包括正在解析在线音源的情况。默认模式只有在旧设备仍在线、系统主动更改默认输出时连续播放；旧设备消失时先暂停再连接新的默认输出。设备恢复或用户选择其他可用输出后均需手动恢复播放。没有可用输出时 `player.play` 返回 `audio_output_device_unavailable`；点播或切歌仍可更新队列选中项，但保持暂停。设备断开不删除队列项，也不作为音频文件损坏处理。
 
+前端收到设备事件或成功响应，确认 `audio_output.available` 恢复为 `true` 时，清除先前播放失败留下的 `audio_output_device_unavailable` 全局提示。未确认输出恢复时，切换失败或其他操作成功均不会清除该提示；输出恢复不会清除其他错误，也不会自动开始播放。
+
 Linux 编入 libpulse 支持时，设备对象还包含 `ports`（每项为 `id,name,kind,available`）和 `active_port_id`。同一声卡的耳机、扬声器和线路输出按端口分别展示；`kind` 用于翻译显示名称，`name` 保留系统说明。内置扬声器即使因耳机插入而被标记为不可用，仍允许用户显式选择；未连接的耳机端口禁用。
 
 `player.set_audio_output` 可附加 `port_id`，例如 `{"device_id":"...","port_id":"analog-output-headphones"}`。端口切换异步执行并回读确认后保存；保存失败时尝试恢复原端口。状态增加 `selected_port_id`、`selected_port_name`、`active_port_id`；配置增加 `port_id`、`port_name`，旧的仅设备配置继续有效。显式选择的耳机端口断开时等待重连，即使声卡本身仍在线也不回退外放。默认模式也会检测同声卡的耳机拔出并暂停。

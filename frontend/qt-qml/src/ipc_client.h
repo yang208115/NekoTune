@@ -51,6 +51,7 @@ class IpcClient final : public QObject {
     };
     void readMessages();
     void setError(const QString &message);
+    void clearResolvedAudioOutputError(const QJsonObject &data);
     void failPending();
     QLocalSocket m_socket;
     QTimer m_reconnectTimer;

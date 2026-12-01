@@ -4,12 +4,14 @@
 #include "app_paths.h"
 #include "controllers/audio_output_controller.h"
 #include "controllers/app_controllers.h"
+#include "controllers/playback_controller.h"
 #include "i18n.h"
 #include "runtime/backend_runtime.h"
 #include "support/audio_backend.h"
 #include "support/store_fixture.h"
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLocalServer>
 #include <QLocalSocket>
 #include <QSignalSpy>
 #include <QQmlApplicationEngine>
@@ -18,6 +20,7 @@
 #include <QQuickWindow>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <memory>
 
 using namespace nekotune;
 namespace {
@@ -250,6 +253,103 @@ class AudioOutputTest final : public QObject {
         QCOMPARE(int(f.player.snapshot().state), int(PlayerState::Paused));
         f.audio.setDevices(twoDevices());
         QCOMPARE(f.audio.starts, 1);
+    }
+    void selectingWiredOutputAfterOfflineBluetoothAllowsManualPlayback() {
+        Fixture f;
+        f.audio.devices = {{speaker, "Wired headphones", true}};
+        AudioOutputService output(f.audio, {headset, "Offline Bluetooth headphones"});
+        QVERIFY(f.load());
+        QVERIFY(f.player.seek(12000));
+        const auto result = f.player.play();
+        QVERIFY(!result);
+        QCOMPARE(result.error().message, QString("audio_output_device_unavailable"));
+        QVERIFY(output.select(speaker));
+        QVERIFY(output.snapshot().available);
+        QCOMPARE(output.snapshot().activeId, speaker);
+        QCOMPARE(int(f.player.snapshot().state), int(PlayerState::Paused));
+        QCOMPARE(f.audio.clock, 12000);
+        QCOMPARE(f.queue.queue().size(), 2);
+        QCOMPARE(f.audio.starts, 0);
+        QVERIFY(f.player.play());
+        QCOMPARE(int(f.player.snapshot().state), int(PlayerState::Playing));
+        QCOMPARE(f.audio.starts, 1);
+        QCOMPARE(f.audio.clock, 12000);
+    }
+    void outputRecoveryClearsOnlyUnavailableBanner_data() {
+        QTest::addColumn<bool>("viaEvent");
+        QTest::newRow("device-selection-reply") << false;
+        QTest::newRow("device-reconnected-event") << true;
+    }
+    void outputRecoveryClearsOnlyUnavailableBanner() {
+        QFETCH(bool, viaEvent);
+        QLocalServer server;
+        QVERIFY(server.listen(qEnvironmentVariable("NEKOTUNE_SOCKET")));
+        IpcClient client;
+        AudioOutputController output(client);
+        PlaybackController playback(client);
+        QTRY_VERIFY(server.hasPendingConnections());
+        std::unique_ptr<QLocalSocket> peer(server.nextPendingConnection());
+        QList<QJsonObject> requests;
+        connect(peer.get(), &QLocalSocket::readyRead, this, [&] {
+            while (peer->canReadLine())
+                requests.append(QJsonDocument::fromJson(peer->readLine()).object());
+        });
+        auto write = [&](const QJsonObject &message) {
+            peer->write(QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n');
+            peer->flush();
+        };
+        auto reply = [&](const QString &error, const QJsonObject &data = {}) {
+            const auto request = requests.takeFirst();
+            write({{"id", request.value("id")}, {"status", error.isEmpty() ? "ok" : "error"},
+                   {"message", error}, {"data", data}});
+        };
+        const QString unavailable = "audio_output_device_unavailable";
+        const QJsonObject offline{{"audio_output", QJsonObject{{"selected_id", headset}, {"available", false}}}};
+        const QJsonObject wired{{"audio_output", QJsonObject{{"selected_id", speaker},
+                                                           {"active_id", speaker}, {"available", true}}}};
+        playback.play();
+        QTRY_COMPARE(requests.size(), 1);
+        reply(unavailable);
+        QTRY_COMPARE(client.error(), unavailable);
+        playback.setVolume(0);
+        QTRY_COMPARE(requests.size(), 1);
+        reply({}, {{"state", "paused"}, {"volume", 0}});
+        QTRY_COMPARE(playback.volume(), 0.);
+        QCOMPARE(client.error(), unavailable);
+        output.select("absent");
+        QTRY_COMPARE(requests.size(), 1);
+        reply(unavailable);
+        QTRY_VERIFY(!output.busy());
+        QCOMPARE(client.error(), unavailable);
+        output.select(speaker);
+        QTRY_COMPARE(requests.size(), 1);
+        // A successful command alone is insufficient if the device disappeared during switching.
+        reply({}, offline);
+        QTRY_VERIFY(!output.busy());
+        QCOMPARE(client.error(), unavailable);
+        write({{"event", "player.audio_outputs_changed"}, {"audio_output", offline.value("audio_output")}});
+        QTRY_VERIFY(!output.output().value("available").toBool());
+        QCOMPARE(client.error(), unavailable);
+        if (viaEvent) {
+            write({{"event", "player.audio_outputs_changed"}, {"audio_output", wired.value("audio_output")}});
+        } else {
+            output.select(speaker);
+            QTRY_COMPARE(requests.size(), 1);
+            reply({}, wired);
+        }
+        QTRY_COMPARE(output.output().value("active_id").toString(), speaker);
+        QTRY_VERIFY(client.error().isEmpty());
+        playback.play();
+        QTRY_COMPARE(requests.size(), 1);
+        reply("Invalid audio format");
+        QTRY_COMPARE(client.error(), QString("Invalid audio format"));
+        write({{"event", "player.audio_outputs_changed"}, {"audio_output", wired.value("audio_output")}});
+        output.refresh();
+        QTRY_COMPARE(requests.size(), 1);
+        reply({}, wired);
+        QSignalSpy refreshed(&output, &FeatureController::requestSucceeded);
+        QTRY_COMPARE(refreshed.size(), 1);
+        QCOMPARE(client.error(), QString("Invalid audio format"));
     }
     void lateOnlineResolutionDoesNotResumeAfterDisconnect() {
         Fixture f;

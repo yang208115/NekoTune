@@ -113,6 +113,8 @@ void IpcClient::readMessages() {
         if (payload.contains("event")) {
             if (payload.value("event") == "player.error")
                 setError(payload.value("message").toString());
+            clearResolvedAudioOutputError(payload.value("event") == "server.connected"
+                                              ? payload.value("data").toObject() : payload);
             emit eventReceived(payload);
             continue;
         }
@@ -132,11 +134,19 @@ void IpcClient::readMessages() {
             emit requestFailed(pending.method, message);
             continue;
         }
+        clearResolvedAudioOutputError(data);
         if (pending.completion)
             pending.completion(data, {});
         emit responseReceived(pending.method, data);
         emit requestSucceeded(pending.method);
     }
+}
+void IpcClient::clearResolvedAudioOutputError(const QJsonObject &data) {
+    // Device selection has local error reporting, while a failed play uses this banner.
+    // Only an authoritative usable output resolves that specific playback failure.
+    if (m_error == "audio_output_device_unavailable" &&
+        data.value("audio_output").toObject().value("available").toBool())
+        setError({});
 }
 void IpcClient::setError(const QString &value) {
     if (m_error == value)
