@@ -22,8 +22,6 @@
 
 ## 详细说明
 
-9.1 解码线程取消丢失唤醒已随 10.4 环形缓冲修复，见[验收记录](acceptance.md#2026-10-25-内存优化)。
-
 ### 9.2 Crossfade 尾部 0／1 帧边界 — P0 · S，已复核
 
 - 位置：`backend/infrastructure/playback/pcm_renderer.cpp:162`、`:227-259`。

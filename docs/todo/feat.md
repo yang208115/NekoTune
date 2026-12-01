@@ -168,7 +168,7 @@
 
 ---
 
-## 远程与多前端（PRD Milestone 4）
+## 远程与多前端
 
 ### 8.1 WebSocket / HTTP 网关与 Web 前端 — P3 · XL
 
