@@ -44,9 +44,9 @@ Rectangle {
             ai.refreshConfiguration();
     }
     implicitHeight: content.implicitHeight + 36
-    radius: Theme.radiusMd
-    color: Theme.bgRaised
-    border.color: Theme.borderSubtle
+    radius: Theme.glassRadiusMd
+    color: Theme.glassSurface
+    border.color: Theme.glassBorder
     Connections {
         target: root.ai
         function onConfigurationChanged() {

@@ -104,6 +104,32 @@ Item {
                     text: root.t("theme_reduced_motion_hint")
                     color: Theme.textMuted; wrapMode: Text.WordWrap
                 }
+                CheckBox {
+                    objectName: "ambientGlowCheck"
+                    visible: root.controller && root.controller.ambientGlow !== undefined
+                    text: root.t("theme_ambient_glow")
+                    checked: Boolean(root.controller && root.controller.ambientGlow)
+                    onToggled: if (root.controller && typeof root.controller.setAmbientGlow === "function") root.controller.setAmbientGlow(checked)
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: root.controller && root.controller.ambientGlow !== undefined
+                    text: root.t("theme_ambient_glow_hint")
+                    color: Theme.textMuted; wrapMode: Text.WordWrap
+                }
+                CheckBox {
+                    objectName: "transparentWindowCheck"
+                    visible: root.controller && root.controller.transparentWindow !== undefined
+                    text: root.t("theme_transparent_window")
+                    checked: Boolean(root.controller && root.controller.transparentWindow)
+                    onToggled: if (root.controller && typeof root.controller.setTransparentWindow === "function") root.controller.setTransparentWindow(checked)
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: root.controller && root.controller.transparentWindow !== undefined
+                    text: root.t("theme_transparent_window_hint")
+                    color: Theme.textMuted; wrapMode: Text.WordWrap
+                }
                 Flow {
                     Layout.fillWidth: true
                     spacing: Theme.spaceSm
@@ -157,9 +183,9 @@ Item {
                             Layout.minimumWidth: 250
                             Layout.fillHeight: true
                             implicitHeight: content.implicitHeight + Theme.spaceLg * 2
-                            color: selectButton.activeFocus ? Theme.bgHover : Theme.bgSurface
-                            radius: Theme.radiusMd
-                            border.color: selected || selectButton.activeFocus ? Theme.accentPrimary : Theme.borderSubtle
+                            color: selectButton.activeFocus ? Theme.glassSurfaceHover : Theme.glassSurface
+                            radius: Theme.glassRadiusMd
+                            border.color: selected || selectButton.activeFocus ? Theme.accentPrimary : Theme.glassBorder
                             border.width: selected || selectButton.activeFocus ? 2 : 1
                             ColumnLayout {
                                 id: content

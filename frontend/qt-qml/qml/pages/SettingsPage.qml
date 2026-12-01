@@ -38,86 +38,92 @@ Item {
         }
     }
     ColumnLayout {
-        anchors.fill: parent; anchors.margins: 24
-        spacing: 20
+        anchors.fill: parent; anchors.margins: 6; anchors.bottomMargin: 4
+        spacing: 14
         PageHeading { Layout.fillWidth: true; title: page.t("settings"); subtitle: page.t("desktop_settings_hint") }
-        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.borderSubtle }
         RowLayout {
             Layout.fillWidth: true; Layout.fillHeight: true
-            spacing: 24
-            ColumnLayout {
+            spacing: 14
+            GlassCard {
                 Layout.preferredWidth: 160; Layout.maximumWidth: 160; Layout.minimumWidth: 0
                 Layout.fillWidth: false; Layout.fillHeight: true
-                spacing: 4
-                Repeater {
-                    model: page.categories
-                    delegate: NavItem {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        objectName: "settingsCategory_" + modelData.id
-                        text: page.t(modelData.title); iconKind: modelData.icon
-                        current: page.appearance ? modelData.id === "appearance" : !page.selected.id && page.category === modelData.id
-                        onClicked: page.choose(modelData.id)
-                    }
-                }
-                Item { Layout.fillHeight: true }
-            }
-            Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; color: Theme.borderSubtle }
-            Item {
-                Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumWidth: 0
-                SettingsPanel {
-                    anchors.fill: parent
-                    visible: !page.selected.id && !page.appearance
-                    section: page.category; showHeading: false
-                    appearanceAvailable: Boolean(page.controllers.theme)
-                    onAppearanceRequested: page.shell.navigate("appearance")
-                    databasePath: page.shell.databasePath
-                    client: page.controllers.settings; ai: page.controllers.ai
-                    audioOutput: page.controllers.audioOutput || null
-                    playback: page.controllers.playback || null
-                    storage: page.controllers.storage || null
-                    desktop: page.shell.desktop || null
-                    windowModes: page.shell.windowModes || null
-                    wallpaper: page.shell.wallpaper || null
-                    themeController: page.controllers.theme || null
-                    connected: page.transport.connected; translator: page.translator
-                    extensionSettings: page.settingsPages.map(item => ({id: item.id, title: page.extensions.label(item.title, page.translator.language)}))
-                    onExtensionSettingsRequested: id => page.shell.navigate(id)
-                }
-                Loader {
-                    anchors.fill: parent
-                    active: page.appearance && Boolean(page.controllers.theme)
-                    sourceComponent: AppearancePanel {
-                        controller: page.controllers.theme; translator: page.translator
-                        wallpaper: page.shell.wallpaper || null
-                    }
-                }
+                radius: Theme.glassRadiusMd
                 ColumnLayout {
-                    anchors.fill: parent
-                    visible: Boolean(page.selected.id)
-                    spacing: 12
-                    RowLayout {
-                        Layout.fillWidth: true
-                        IconButton {
-                            objectName: "settingsBackButton"
-                            kind: "return"; tooltipText: page.t("settings")
-                            onClicked: page.shell.navigate("settings")
-                        }
-                        Label {
-                            objectName: "settingsSubpageTitle"
+                    anchors.fill: parent; anchors.margins: 8
+                    spacing: 4
+                    Repeater {
+                        model: page.categories
+                        delegate: NavItem {
+                            required property var modelData
                             Layout.fillWidth: true
-                            text: page.extensions ? page.extensions.label(page.selected.title || "", page.translator.language) : ""
-                            color: Theme.textPrimary; font.pixelSize: Theme.fontDialogTitle
-                            textFormat: Text.PlainText; elide: Text.ElideRight
+                            objectName: "settingsCategory_" + modelData.id
+                            text: page.t(modelData.title); iconKind: modelData.icon
+                            current: page.appearance ? modelData.id === "appearance" : !page.selected.id && page.category === modelData.id
+                            onClicked: page.choose(modelData.id)
                         }
                     }
-                    ExtensionView {
-                        id: extension
-                        Layout.fillWidth: true; Layout.fillHeight: true
-                        descriptor: page.selected
-                        controllers: page.controllers; translator: page.translator; hostWindow: page.shell
+                    Item { Layout.fillHeight: true }
+                }
+            }
+            GlassCard {
+                Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumWidth: 0
+                radius: Theme.glassRadiusLg
+                Item {
+                    anchors.fill: parent; anchors.margins: 16
+                    SettingsPanel {
+                        anchors.fill: parent
+                        visible: !page.selected.id && !page.appearance
+                        section: page.category; showHeading: false
+                        appearanceAvailable: Boolean(page.controllers.theme)
+                        onAppearanceRequested: page.shell.navigate("appearance")
+                        databasePath: page.shell.databasePath
+                        client: page.controllers.settings; ai: page.controllers.ai
+                        audioOutput: page.controllers.audioOutput || null
+                        playback: page.controllers.playback || null
+                        storage: page.controllers.storage || null
+                        desktop: page.shell.desktop || null
+                        windowModes: page.shell.windowModes || null
+                        wallpaper: page.shell.wallpaper || null
+                        themeController: page.controllers.theme || null
+                        connected: page.transport.connected; translator: page.translator
+                        extensionSettings: page.settingsPages.map(item => ({id: item.id, title: page.extensions.label(item.title, page.translator.language)}))
+                        onExtensionSettingsRequested: id => page.shell.navigate(id)
                     }
-                    Label { Layout.fillWidth: true; visible: extension.error !== ""; text: extension.error; color: Theme.statusError; wrapMode: Text.Wrap; textFormat: Text.PlainText }
+                    Loader {
+                        anchors.fill: parent
+                        active: page.appearance && Boolean(page.controllers.theme)
+                        sourceComponent: AppearancePanel {
+                            controller: page.controllers.theme; translator: page.translator
+                            wallpaper: page.shell.wallpaper || null
+                        }
+                    }
+                    ColumnLayout {
+                        anchors.fill: parent
+                        visible: Boolean(page.selected.id)
+                        spacing: 12
+                        RowLayout {
+                            Layout.fillWidth: true
+                            IconButton {
+                                objectName: "settingsBackButton"
+                                kind: "return"; tooltipText: page.t("settings")
+                                onClicked: page.shell.navigate("settings")
+                            }
+                            Label {
+                                objectName: "settingsSubpageTitle"
+                                Layout.fillWidth: true
+                                text: page.extensions ? page.extensions.label(page.selected.title || "", page.translator.language) : ""
+                                color: Theme.textPrimary; font.pixelSize: Theme.fontDialogTitle
+                                textFormat: Text.PlainText; elide: Text.ElideRight
+                            }
+                        }
+                        ExtensionView {
+                            id: extension
+                            Layout.fillWidth: true; Layout.fillHeight: true
+                            descriptor: page.selected
+                            controllers: page.controllers; translator: page.translator; hostWindow: page.shell
+                        }
+                        Label { Layout.fillWidth: true; visible: extension.error !== ""; text: extension.error; color: Theme.statusError; wrapMode: Text.Wrap; textFormat: Text.PlainText }
+                    }
                 }
             }
         }

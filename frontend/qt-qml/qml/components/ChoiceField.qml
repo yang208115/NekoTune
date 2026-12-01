@@ -39,8 +39,14 @@ ComboBox {
         color: Theme.textMuted
     }
     background: Rectangle {
-        color: control.down ? Theme.bgSelected : control.hovered ? Theme.bgHover : Theme.bgSurface; radius: Theme.radiusSm
-        border.color: control.activeFocus ? Theme.accentPrimary : Theme.borderControl
+        color: !control.enabled ? Theme.glassSurfaceDisabled
+               : control.down ? Theme.glassSurfaceActive
+               : control.hovered ? Theme.glassSurfaceHover
+               : Theme.glassSurface
+        radius: Theme.glassRadiusSm
+        border.color: !control.enabled ? Theme.glassBorderSubtle
+                      : control.activeFocus ? Theme.accentPrimary
+                      : Theme.glassBorder
     }
     delegate: ItemDelegate {
         id: option
@@ -53,7 +59,7 @@ ComboBox {
             text: typeof option.modelData === "object" ? option.modelData[control.textRole] : option.modelData
             color: Theme.textPrimary; font: control.font; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter
         }
-        background: Rectangle { color: option.highlighted ? Theme.bgSelected : Theme.bgRaised; radius: Theme.radiusSm }
+        background: Rectangle { color: option.highlighted ? Theme.glassSurfaceActive : "transparent"; radius: Theme.glassRadiusSm - 2 }
     }
     popup: Popup {
         y: control.height + 4; width: control.width; padding: 4
@@ -64,6 +70,6 @@ ComboBox {
             currentIndex: control.highlightedIndex
             ScrollIndicator.vertical: ScrollIndicator {}
         }
-        background: Rectangle { color: Theme.bgRaised; radius: Theme.radiusSm; border.color: Theme.borderSubtle }
+        background: Rectangle { color: Theme.glassIsland; radius: Theme.glassRadiusMd; border.color: Theme.glassBorder }
     }
 }

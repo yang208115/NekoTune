@@ -39,9 +39,9 @@ Rectangle {
     signal playClicked()
     signal actionRequested(string action)
     height: implicitHeight
-    implicitHeight: Math.max(Theme.songRowHeight, trackMetadata.implicitHeight + 12, Theme.songThumbnailSize + 12)
-    radius: Theme.radiusSm
-    color: (selected || current) ? Theme.bgSelected : hover.hovered ? Theme.bgHover : "transparent"
+    implicitHeight: Math.max(Theme.songRowHeight + 4, trackMetadata.implicitHeight + 14, Theme.songThumbnailSize + 16)
+    radius: Theme.glassRadiusSm
+    color: (selected || current) ? Theme.glassSurfaceActive : hover.hovered ? Theme.glassSurfaceHover : "transparent"
     border.color: "transparent"
     activeFocusOnTab: true
     Accessible.role: Accessible.ListItem
@@ -157,16 +157,15 @@ Rectangle {
             }
         }
         Item {
-            Layout.preferredWidth: Theme.songThumbnailSize
-            Layout.preferredHeight: Theme.songThumbnailSize
+            Layout.preferredWidth: Math.max(36, Theme.songThumbnailSize)
+            Layout.preferredHeight: Math.max(36, Theme.songThumbnailSize)
             visible: !row.compact
-            Rectangle {
+            CoverImage {
                 anchors.fill: parent
-                radius: Theme.radiusSm
-                color: Theme.bgSurface
-                clip: true
-                SizedImage { anchors.fill: parent; source: "qrc:/artwork/default-cover.png"; fillMode: Image.PreserveAspectCrop; mipmap: true }
-                SizedImage { objectName: "trackCover"; anchors.fill: parent; source: String(row.song.cover_url || ""); fillMode: Image.PreserveAspectCrop; asynchronous: true; visible: status === Image.Ready }
+                radius: Theme.glassRadiusSm - 2
+                hasSong: true
+                source: String(row.song.cover_url || "")
+                imageObjectName: "trackCover"
             }
         }
         ColumnLayout {

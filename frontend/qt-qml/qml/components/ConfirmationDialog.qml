@@ -26,7 +26,7 @@ Popup {
     function completed() { busy = false; close() }
     function failed(message) { busy = false; errorText = message }
     onOpened: errorText = ""
-    background: Rectangle { objectName: "shortcutBlocker"; color: Theme.bgRaised; radius: Theme.radiusLg; border.color: Theme.borderSubtle }
+    background: Rectangle { objectName: "shortcutBlocker"; color: Theme.glassIsland; radius: Theme.glassRadiusLg; border.color: Theme.glassBorder }
     contentItem: ColumnLayout {
         spacing: 20
         Label { Layout.fillWidth: true; text: dialog.title; color: Theme.textPrimary; font.pixelSize: Theme.fontDialogTitle; font.weight: Font.DemiBold; wrapMode: Text.WordWrap; textFormat: Text.PlainText }

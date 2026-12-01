@@ -30,6 +30,8 @@ class ThemeController final : public QObject {
   Q_PROPERTY(QString activeLayoutId READ activeLayoutId NOTIFY changed)
   Q_PROPERTY(bool layoutUnavailable READ layoutUnavailable NOTIFY changed)
   Q_PROPERTY(bool reducedMotion READ reducedMotion NOTIFY changed)
+  Q_PROPERTY(bool transparentWindow READ transparentWindow NOTIFY changed)
+  Q_PROPERTY(bool ambientGlow READ ambientGlow NOTIFY changed)
   Q_PROPERTY(QVariantMap wallpaperSlots READ wallpaperSlots NOTIFY changed)
   Q_PROPERTY(bool legacyLight READ legacyLight NOTIFY changed)
   Q_PROPERTY(bool unavailable READ unavailable NOTIFY changed)
@@ -52,6 +54,8 @@ public:
   QString activeLayoutId() const { return m_layout.value("id").toString(); }
   bool layoutUnavailable() const;
   bool reducedMotion() const { return m_reducedMotion; }
+  bool transparentWindow() const { return m_transparentWindow; }
+  bool ambientGlow() const { return m_ambientGlow; }
   QVariantMap wallpaperSlots() const { return m_wallpaperSlots; }
   bool legacyLight() const;
   bool unavailable() const { return selectedId() != activeId() && !safeMode(); }
@@ -62,6 +66,8 @@ public:
   QString notice() const { return m_notice; }
   Q_INVOKABLE void setMode(const QString &mode);
   Q_INVOKABLE void setReducedMotion(bool enabled);
+  Q_INVOKABLE void setTransparentWindow(bool enabled);
+  Q_INVOKABLE void setAmbientGlow(bool enabled);
   Q_INVOKABLE void selectTheme(const QString &id, bool trusted = false);
   Q_INVOKABLE void selectAppearance(const QString &id, bool trusted = false);
   Q_INVOKABLE void selectLayout(const QString &id, bool trusted = false);
@@ -103,6 +109,8 @@ private:
   QVariantList m_items;
   QString m_mode, m_error, m_notice;
   bool m_reducedMotion = false;
+  bool m_transparentWindow = false;
+  bool m_ambientGlow = true;
   int m_pending = 0;
   Completion m_completion;
 };

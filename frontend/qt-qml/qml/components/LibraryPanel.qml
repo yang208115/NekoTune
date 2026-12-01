@@ -305,73 +305,82 @@ Item {
             color: Theme.statusWarning
             wrapMode: Text.WrapAnywhere
         }
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.borderSubtle }
-        LibraryAlbums {
-            Layout.fillWidth: true; Layout.fillHeight: true
-            visible: root.showingAlbums
-            controller: root.controller
-            translator: i18n
-            connected: root.connected
-            onQueueRequested: (songIds, next) => root.queueSongsRequested(songIds, next)
-        }
-        RowLayout {
-            Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12
-            visible: !root.showingAlbums
-            spacing: Theme.spaceMd
-            Item { Layout.preferredWidth: 28 }
-            Label { Layout.preferredWidth: 32; text: "#"; color: Theme.textMuted; font.pixelSize: Theme.fontCaption; horizontalAlignment: Text.AlignHCenter }
-            Item { Layout.preferredWidth: Theme.songThumbnailSize }
-            Label { Layout.fillWidth: true; Layout.preferredWidth: 3; Layout.minimumWidth: 0; text: i18n.text("desktop_track_title", i18n.language); color: Theme.textMuted; font.pixelSize: Theme.fontCaption }
-            Label { Layout.fillWidth: true; Layout.preferredWidth: 2; Layout.minimumWidth: 0; visible: songList.width >= 900; text: i18n.text("desktop_artist", i18n.language); color: Theme.textMuted; font.pixelSize: Theme.fontCaption }
-            Label { Layout.fillWidth: true; Layout.preferredWidth: 2; Layout.minimumWidth: 0; visible: songList.width >= 900; text: i18n.text("album", i18n.language); color: Theme.textMuted; font.pixelSize: Theme.fontCaption }
-            Label { Layout.preferredWidth: 80; text: i18n.text("desktop_play_count", i18n.language); color: Theme.textMuted; font.pixelSize: Theme.fontCaption; horizontalAlignment: Text.AlignRight }
-            Label { Layout.preferredWidth: 44; text: i18n.text("duration", i18n.language); color: Theme.textMuted; font.pixelSize: Theme.fontCaption; horizontalAlignment: Text.AlignRight }
-            Item { Layout.preferredWidth: 32 }
-        }
-        ListView {
-            id: songList
-            objectName: "librarySongList"
-            visible: !root.showingAlbums
-            Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: Theme.spaceSm
-            header: Item { height: 4 }
-            footer: Item { height: 4 }
-            leftMargin: 4
-            rightMargin: 4
-            model: root.controller.filteredSongs
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-            delegate: TrackRow {
-                required property var modelData
-                required property int index
-                objectName: "libraryRow" + modelData.song_id
-                width: songList.width - 8
-                song: current && root.currentDuration > 0 ? Object.assign({}, modelData, {duration: root.currentDuration}) : modelData
-                rowIndex: index
-                available: Boolean(modelData.available); connected: root.connected
-                selected: root.selectedSongIds.indexOf(Number(modelData.song_id)) !== -1
-                current: Number(root.currentSong.song_id || 0) === Number(modelData.song_id)
-                playing: root.playing; showCheckbox: true
-                showPlayCount: true
-                showAlbum: songList.width >= 900
-                selectionActive: root.selectedSongIds.length > 0
-                playObjectName: "playLibrarySongButton" + modelData.song_id
-                checkboxObjectName: "librarySelectSong" + modelData.song_id
-                menuActions: root.songActions(modelData)
-                onSelectedRequested: modifiers => root.controller.selectRow(Number(modelData.song_id), Boolean(modifiers & Qt.ControlModifier), Boolean(modifiers & Qt.ShiftModifier))
-                onCheckboxRequested: root.toggleSelection(Number(modelData.song_id))
-                onActivated: root.requestPlay(Number(modelData.song_id))
-                onPlayClicked: current ? root.togglePlayPauseRequested() : root.requestPlay(Number(modelData.song_id))
-                onActionRequested: action => root.songAction(action, modelData)
-            }
-            Column {
-                anchors.centerIn: parent; visible: songList.count === 0; spacing: Theme.spaceLg
-                EmptyStateCat {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    visible: !root.hasFilters
-                    width: 120; height: 120
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.glassBorder }
+        GlassCard {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 12
+                spacing: 8
+                LibraryAlbums {
+                    Layout.fillWidth: true; Layout.fillHeight: true
+                    visible: root.showingAlbums
+                    controller: root.controller
+                    translator: i18n
+                    connected: root.connected
+                    onQueueRequested: (songIds, next) => root.queueSongsRequested(songIds, next)
                 }
-                Label { objectName: "libraryEmptyMessage"; anchors.horizontalCenter: parent.horizontalCenter; text: i18n.text(root.hasFilters ? "library_no_filter_matches" : "empty_library", i18n.language); color: Theme.textMuted }
-                TextButton { objectName: "libraryEmptyResetButton"; anchors.horizontalCenter: parent.horizontalCenter; visible: root.hasFilters; text: i18n.text("library_reset_view", i18n.language); subtle: true; onClicked: root.controller.resetFilters() }
-                TextButton { anchors.horizontalCenter: parent.horizontalCenter; visible: !root.hasFilters; text: i18n.text("import_music", i18n.language); enabled: root.connected; onClicked: root.importRequested() }
+                RowLayout {
+                    Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12
+                    visible: !root.showingAlbums
+                    spacing: Theme.spaceMd
+                    Item { Layout.preferredWidth: 28 }
+                    Label { Layout.preferredWidth: 32; text: "#"; color: Theme.textMuted; font.pixelSize: Theme.fontCaption; horizontalAlignment: Text.AlignHCenter }
+                    Item { Layout.preferredWidth: Math.max(36, Theme.songThumbnailSize) }
+                    Label { Layout.fillWidth: true; Layout.preferredWidth: 3; Layout.minimumWidth: 0; text: i18n.text("desktop_track_title", i18n.language); color: Theme.textMuted; font.pixelSize: Theme.fontCaption }
+                    Label { Layout.fillWidth: true; Layout.preferredWidth: 2; Layout.minimumWidth: 0; visible: songList.width >= 900; text: i18n.text("desktop_artist", i18n.language); color: Theme.textMuted; font.pixelSize: Theme.fontCaption }
+                    Label { Layout.fillWidth: true; Layout.preferredWidth: 2; Layout.minimumWidth: 0; visible: songList.width >= 900; text: i18n.text("album", i18n.language); color: Theme.textMuted; font.pixelSize: Theme.fontCaption }
+                    Label { Layout.preferredWidth: 80; text: i18n.text("desktop_play_count", i18n.language); color: Theme.textMuted; font.pixelSize: Theme.fontCaption; horizontalAlignment: Text.AlignRight }
+                    Label { Layout.preferredWidth: 44; text: i18n.text("duration", i18n.language); color: Theme.textMuted; font.pixelSize: Theme.fontCaption; horizontalAlignment: Text.AlignRight }
+                    Item { Layout.preferredWidth: 32 }
+                }
+                ListView {
+                    id: songList
+                    objectName: "librarySongList"
+                    visible: !root.showingAlbums
+                    Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: Theme.spaceSm
+                    header: Item { height: 4 }
+                    footer: Item { height: 4 }
+                    leftMargin: 4
+                    rightMargin: 4
+                    model: root.controller.filteredSongs
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                    delegate: TrackRow {
+                        required property var modelData
+                        required property int index
+                        objectName: "libraryRow" + modelData.song_id
+                        width: songList.width - 8
+                        song: current && root.currentDuration > 0 ? Object.assign({}, modelData, {duration: root.currentDuration}) : modelData
+                        rowIndex: index
+                        available: Boolean(modelData.available); connected: root.connected
+                        selected: root.selectedSongIds.indexOf(Number(modelData.song_id)) !== -1
+                        current: Number(root.currentSong.song_id || 0) === Number(modelData.song_id)
+                        playing: root.playing; showCheckbox: true
+                        showPlayCount: true
+                        showAlbum: songList.width >= 900
+                        selectionActive: root.selectedSongIds.length > 0
+                        playObjectName: "playLibrarySongButton" + modelData.song_id
+                        checkboxObjectName: "librarySelectSong" + modelData.song_id
+                        menuActions: root.songActions(modelData)
+                        onSelectedRequested: modifiers => root.controller.selectRow(Number(modelData.song_id), Boolean(modifiers & Qt.ControlModifier), Boolean(modifiers & Qt.ShiftModifier))
+                        onCheckboxRequested: root.toggleSelection(Number(modelData.song_id))
+                        onActivated: root.requestPlay(Number(modelData.song_id))
+                        onPlayClicked: current ? root.togglePlayPauseRequested() : root.requestPlay(Number(modelData.song_id))
+                        onActionRequested: action => root.songAction(action, modelData)
+                    }
+                    Column {
+                        anchors.centerIn: parent; visible: songList.count === 0; spacing: Theme.spaceLg
+                        EmptyStateCat {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            visible: !root.hasFilters
+                            width: 120; height: 120
+                        }
+                        Label { objectName: "libraryEmptyMessage"; anchors.horizontalCenter: parent.horizontalCenter; text: i18n.text(root.hasFilters ? "library_no_filter_matches" : "empty_library", i18n.language); color: Theme.textMuted }
+                        TextButton { objectName: "libraryEmptyResetButton"; anchors.horizontalCenter: parent.horizontalCenter; visible: root.hasFilters; text: i18n.text("library_reset_view", i18n.language); subtle: true; onClicked: root.controller.resetFilters() }
+                        TextButton { anchors.horizontalCenter: parent.horizontalCenter; visible: !root.hasFilters; text: i18n.text("import_music", i18n.language); enabled: root.connected; onClicked: root.importRequested() }
+                    }
+                }
             }
         }
     }
@@ -381,7 +390,7 @@ Item {
         parent: Overlay.overlay
         width: 320; height: Math.min(400, parent.height - 100)
         focus: true; padding: 16
-        background: Rectangle { objectName: "shortcutBlocker"; color: Theme.bgRaised; radius: Theme.radiusMd; border.color: Theme.borderSubtle }
+        background: Rectangle { objectName: "shortcutBlocker"; color: Theme.glassIsland; radius: Theme.glassRadiusMd; border.color: Theme.glassBorder }
         ColumnLayout {
             anchors.fill: parent; spacing: 10
             Label { text: i18n.text("tag_filter_all", i18n.language); color: Theme.textMuted; font.pixelSize: Theme.fontCaption }
@@ -412,7 +421,7 @@ Item {
         focus: true
         closePolicy: Popup.NoAutoClose
         padding: 18
-        background: Rectangle { objectName: "shortcutBlocker"; color: Theme.bgRaised; radius: Theme.radiusLg; border.color: Theme.borderSubtle }
+        background: Rectangle { objectName: "shortcutBlocker"; color: Theme.glassIsland; radius: Theme.glassRadiusLg; border.color: Theme.glassBorder }
         ColumnLayout {
             anchors.fill: parent
             spacing: 10
@@ -491,7 +500,7 @@ Item {
         modal: true
         focus: true
         padding: 16
-        background: Rectangle { objectName: "shortcutBlocker"; color: Theme.bgRaised; radius: Theme.radiusLg; border.color: Theme.borderSubtle }
+        background: Rectangle { objectName: "shortcutBlocker"; color: Theme.glassIsland; radius: Theme.glassRadiusLg; border.color: Theme.glassBorder }
         ColumnLayout {
             anchors.fill: parent
             spacing: Theme.spaceSm

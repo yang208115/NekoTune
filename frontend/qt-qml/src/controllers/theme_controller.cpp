@@ -87,6 +87,10 @@ ThemeController::ThemeController(IpcClient &client,
   m_mode = nekotune::AppPaths::setting("theme_mode").toString("system");
   m_reducedMotion =
       nekotune::AppPaths::setting("reduced_motion").toBool(false);
+  m_transparentWindow =
+      nekotune::AppPaths::setting("transparent_window").toBool(false);
+  m_ambientGlow =
+      nekotune::AppPaths::setting("ambient_glow").toBool(true);
   if (m_mode != "light" && m_mode != "dark" && m_mode != "system")
     m_mode = "dark";
   connect(&extensions, &ExtensionsController::changed, this,
@@ -286,6 +290,30 @@ void ThemeController::setReducedMotion(bool enabled) {
     m_reducedMotion = enabled;
     m_error.clear();
     rebuild();
+  } else {
+    m_error = "theme_save_failed";
+    emit changed();
+  }
+}
+void ThemeController::setTransparentWindow(bool enabled) {
+  if (enabled == m_transparentWindow)
+    return;
+  if (nekotune::AppPaths::saveSetting("transparent_window", enabled)) {
+    m_transparentWindow = enabled;
+    m_error.clear();
+    emit changed();
+  } else {
+    m_error = "theme_save_failed";
+    emit changed();
+  }
+}
+void ThemeController::setAmbientGlow(bool enabled) {
+  if (enabled == m_ambientGlow)
+    return;
+  if (nekotune::AppPaths::saveSetting("ambient_glow", enabled)) {
+    m_ambientGlow = enabled;
+    m_error.clear();
+    emit changed();
   } else {
     m_error = "theme_save_failed";
     emit changed();

@@ -38,7 +38,7 @@ Popup {
         y = Math.max(8, Math.min(targetY, parent.height - menuHeight - 8))
         open()
     }
-    background: Rectangle { objectName: "shortcutBlocker"; color: Theme.bgRaised; radius: Theme.radiusMd; border.color: Theme.borderSubtle }
+    background: Rectangle { objectName: "shortcutBlocker"; color: Theme.glassIsland; radius: Theme.glassRadiusMd; border.color: Theme.glassBorder }
     contentItem: Column {
         id: menuContent
         spacing: 2

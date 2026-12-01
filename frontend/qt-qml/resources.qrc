@@ -62,6 +62,7 @@
         <file>qml/components/ThemeSlot.qml</file>
         <file>qml/components/ThemeBackground.qml</file>
         <file>qml/components/Theme.qml</file>
+        <file>qml/components/GlassCard.qml</file>
         <file>qml/components/PageHeading.qml</file>
         <file>qml/components/CoverImage.qml</file>
         <file>qml/shell/AppShell.qml</file>

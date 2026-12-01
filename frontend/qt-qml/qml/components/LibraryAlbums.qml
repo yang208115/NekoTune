@@ -24,13 +24,17 @@ GridView {
         width: root.cellWidth - 12
         height: root.cellHeight - 12
         subtle: true
+        cornerRadius: Theme.glassRadiusMd
         text: modelData.title || root.t("library_unknown_album")
         onClicked: root.controller.openAlbum(modelData.album_id)
         contentItem: ColumnLayout {
             spacing: Theme.spaceSm
-            Item {
+            Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                radius: Theme.glassRadiusSm
+                color: Theme.glassSurface
+                border.color: Theme.glassBorder
                 clip: true
                 SizedImage { anchors.fill: parent; source: "qrc:/artwork/default-cover.png"; fillMode: Image.PreserveAspectCrop }
                 SizedImage { anchors.fill: parent; source: String(card.modelData.cover_url || ""); fillMode: Image.PreserveAspectCrop; asynchronous: true; visible: status === Image.Ready }

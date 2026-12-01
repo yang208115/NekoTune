@@ -32,7 +32,7 @@ Rectangle {
     }
     objectName: "audioEngineSettings"
     implicitHeight: content.implicitHeight + 36
-    radius: Theme.radiusMd; color: Theme.bgSurface; border.color: Theme.borderSubtle
+    radius: Theme.glassRadiusMd; color: Theme.glassSurface; border.color: Theme.glassBorder
     Timer {
         id: gainTimer
         interval: 50

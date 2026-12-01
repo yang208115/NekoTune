@@ -60,7 +60,7 @@ Item {
             Layout.fillWidth: true
             visible: root.shows("general")
             implicitHeight: generalSettings.implicitHeight + 36
-            radius: Theme.radiusMd; color: Theme.bgSurface; border.color: Theme.borderSubtle
+            radius: Theme.glassRadiusMd; color: Theme.glassSurface; border.color: Theme.glassBorder
             ColumnLayout {
                 id: generalSettings
                 anchors.fill: parent; anchors.margins: 18; spacing: Theme.spaceMd
@@ -128,7 +128,7 @@ Item {
             Layout.fillWidth: true
             visible: root.shows("playback") && root.playback !== null
             implicitHeight: rateSettings.implicitHeight + 36
-            radius: Theme.radiusMd; color: Theme.bgSurface; border.color: Theme.borderSubtle
+            radius: Theme.glassRadiusMd; color: Theme.glassSurface; border.color: Theme.glassBorder
             ColumnLayout {
                 id: rateSettings
                 anchors.fill: parent; anchors.margins: 18; spacing: Theme.spaceMd
@@ -170,7 +170,7 @@ Item {
             Layout.fillWidth: true
             visible: root.shows("playback") && root.audioOutput !== null
             implicitHeight: outputSettings.implicitHeight + 36
-            radius: Theme.radiusMd; color: Theme.bgSurface; border.color: Theme.borderSubtle
+            radius: Theme.glassRadiusMd; color: Theme.glassSurface; border.color: Theme.glassBorder
             ColumnLayout {
                 id: outputSettings
                 anchors.fill: parent; anchors.margins: 18; spacing: Theme.spaceMd

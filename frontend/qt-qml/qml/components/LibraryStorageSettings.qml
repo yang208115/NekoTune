@@ -39,7 +39,7 @@ Rectangle {
         return summary
     }
     implicitHeight: content.implicitHeight + 36
-    radius: Theme.radiusMd; color: Theme.bgSurface; border.color: Theme.borderSubtle
+    radius: Theme.glassRadiusMd; color: Theme.glassSurface; border.color: Theme.glassBorder
     ColumnLayout {
         id: content; anchors.fill: parent; anchors.margins: 18; spacing: Theme.spaceMd
         Label { text: root.t("storage_title"); color: Theme.textPrimary; font.pixelSize: Theme.fontDialogTitle }

@@ -7,19 +7,19 @@ Button {
     property string kind: "dot"
     property string tooltipText: ""
     property color fillColor: "transparent"
-    property color hoverColor: Theme.bgHover
-    property color pressedColor: Theme.bgSelected
+    property color hoverColor: Theme.glassSurfaceHover
+    property color pressedColor: Theme.glassSurfaceActive
     property color borderColor: "transparent"
     property color glyphColor: Theme.textMuted
     property color hoverGlyphColor: Theme.textPrimary
     property real iconSize: 18
-    property real cornerRadius: Theme.radiusSm
+    property real cornerRadius: Theme.glassRadiusSm
 
     hoverEnabled: true
     implicitWidth: Theme.iconButtonSize
     implicitHeight: Theme.iconButtonSize
 
-    ToolTip.visible: (button.hovered || button.activeFocus) && button.tooltipText.length > 0
+    ToolTip.visible: button.visible && (button.hovered || button.activeFocus) && button.tooltipText.length > 0
     ToolTip.text: button.tooltipText
     ToolTip.delay: 400
 

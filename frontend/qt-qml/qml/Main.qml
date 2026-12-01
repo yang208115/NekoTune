@@ -32,7 +32,7 @@ ApplicationWindow {
         }
     }
     title: "NekoTune"
-    color: Theme.bgCanvas
+    color: Theme.transparentWindow ? "transparent" : Theme.bgCanvas
     font.family: Theme.fontFamily
     font.pixelSize: Theme.fontBody
     palette.window: Theme.bgRaised
@@ -43,6 +43,8 @@ ApplicationWindow {
     palette.buttonText: Theme.textPrimary
     palette.highlight: Theme.accentPrimary
     palette.highlightedText: Theme.textOnAccent
+    palette.toolTipBase: Theme.bgRaised
+    palette.toolTipText: Theme.textPrimary
     property var desktop: typeof desktopIntegration !== "undefined" ? desktopIntegration : null
     property var windowModes: typeof playbackWindows !== "undefined" ? playbackWindows : null
     property var wallpaper: typeof wallpaperManager !== "undefined" ? wallpaperManager : null
@@ -137,10 +139,21 @@ ApplicationWindow {
             return
         }
         if (id === "settings") settingsSection = ""
-        if (id === "queue") currentPlaylist = Number(playlistId || 0)
+        if (id === "queue") {
+            let targetPlaylist = Number(playlistId || 0)
+            if (targetPlaylist <= 0 && app.playlists && app.playlists.model && app.playlists.model.items.length > 0)
+                targetPlaylist = Number(app.playlists.model.items[0].id || 0)
+            currentPlaylist = targetPlaylist
+        }
         viewMode = id
     }
-    function openNowPlaying() { if (hasSong) { nowPlayingOpen = true; queueOpen = false } }
+    function openNowPlaying() {
+        if (hasSong) {
+            if (activeFocusItem) activeFocusItem.focus = false
+            nowPlayingOpen = true
+            queueOpen = false
+        }
+    }
     function closeNowPlaying() {
         nowPlayingOpen = false
         queueOpen = false

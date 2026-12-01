@@ -26,7 +26,7 @@ Item {
         anchors.centerIn: parent
         width: Math.max(root.minimumDimension, root.artSize)
         height: width
-        radius: Theme.radiusLg
+        radius: Theme.glassRadiusLg
         source: root.coverUrl
         hasSong: root.hasSong
         decodeScale: root.decodeScale

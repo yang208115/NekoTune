@@ -132,11 +132,14 @@ Item {
 
             width: lyricsList.width
             height: renderedLine.implicitHeight
+            readonly property real viewTop: y - lyricsList.contentY
+            readonly property real viewBottom: lyricsList.height - (viewTop + height)
+            opacity: active ? 1.0 : Math.max(0.06, Math.min(1.0, Math.min(viewTop + height * 0.5, viewBottom + height * 0.5) / 48))
 
             Rectangle {
                 anchors.fill: parent
-                radius: Theme.radiusSm
-                color: lineMouse.hovered ? Theme.bgHover : "transparent"
+                radius: Theme.glassRadiusSm
+                color: lineMouse.hovered ? Theme.glassSurfaceHover : "transparent"
             }
 
             LyricLine {
@@ -175,32 +178,6 @@ Item {
                     }
                 }
             }
-        }
-    }
-
-    // Top fade overlay (events pass through!)
-    Rectangle {
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        height: 36
-        enabled: false
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: Theme.bgCanvas }
-            GradientStop { position: 1.0; color: "transparent" }
-        }
-    }
-
-    // Bottom fade overlay (events pass through!)
-    Rectangle {
-        anchors.bottom: parent.bottom
-        anchors.left: parent.left
-        anchors.right: parent.right
-        height: 36
-        enabled: false
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: "transparent" }
-            GradientStop { position: 1.0; color: Theme.bgCanvas }
         }
     }
 

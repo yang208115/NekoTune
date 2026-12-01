@@ -20,7 +20,8 @@ Item {
         externalSearch: true
         objectName: "libraryPanel"
         anchors.fill: parent
-        anchors.margins: 24
+        anchors.margins: 6
+        anchors.bottomMargin: 4
         controller: page.controllers.library
         storage: page.controllers.storage || null
         connected: page.transport.connected

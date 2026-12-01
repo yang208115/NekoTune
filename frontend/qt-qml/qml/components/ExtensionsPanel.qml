@@ -48,11 +48,11 @@ Item {
             Label { text: root.t("extension_empty"); color: Theme.textMuted; visible: root.client.items.length === 0 }
             Repeater {
                 model: root.client.items
-                delegate: Rectangle {
+                delegate: GlassCard {
                     id: card
                     required property var modelData
                     Layout.fillWidth: true; implicitHeight: cardBody.implicitHeight + 28
-                    color: Theme.bgSurface; radius: Theme.radiusMd; border.color: Theme.borderSubtle
+                    radius: Theme.glassRadiusMd
                     ColumnLayout {
                         id: cardBody; anchors.fill: parent; anchors.margins: 14; spacing: Theme.spaceSm
                         RowLayout {

@@ -13,10 +13,11 @@ TextField {
     font.family: Theme.fontFamily
     font.pixelSize: Theme.fontBody
     selectByMouse: true
+    property real cornerRadius: Theme.glassRadiusSm
     background: Rectangle {
-        radius: Theme.radiusSm
-        color: field.enabled ? Theme.bgSurface : Theme.bgCanvas
-        border.color: field.activeFocus ? Theme.accentPrimary : Theme.borderControl
+        radius: field.cornerRadius
+        color: field.enabled ? Theme.glassSurface : "transparent"
+        border.color: field.activeFocus ? Theme.accentPrimary : Theme.glassBorder
         border.width: field.activeFocus ? 2 : 1
     }
 }

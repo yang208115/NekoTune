@@ -158,7 +158,43 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        spacing: root.compact ? 12 : 16
+        spacing: root.compact ? 12 : 14
+
+        // Playlist quick-switcher pills when browsing playlists in Layout 3 (sidebar has no playlist list).
+        RowLayout {
+            Layout.fillWidth: true
+            visible: !root.compact && root.playlists.length > 0
+            spacing: 8
+            Flickable {
+                Layout.fillWidth: true
+                implicitHeight: 38
+                clip: true
+                contentWidth: pillRow.implicitWidth
+                contentHeight: height
+                boundsBehavior: Flickable.StopAtBounds
+                Row {
+                    id: pillRow
+                    spacing: 8
+                    Repeater {
+                        model: root.playlists
+                        delegate: TextButton {
+                            required property var modelData
+                            text: String(modelData.name || "")
+                            subtle: Number(modelData.id) !== root.currentPlaylist
+                            onClicked: root.currentPlaylist = Number(modelData.id)
+                        }
+                    }
+                }
+            }
+            IconButton {
+                kind: "plus"; cornerRadius: Theme.radiusFull
+                fillColor: Theme.glassSurface; borderColor: Theme.glassBorder
+                tooltipText: i18n.text("new_playlist", i18n.language)
+                enabled: root.connected
+                onClicked: root.newPlaylist()
+            }
+        }
+
         RowLayout {
             Layout.fillWidth: true
             spacing: Theme.spaceMd
@@ -210,58 +246,67 @@ Item {
                 onStrategyRequested: id => { if (root.playbackController) root.playbackController.setShuffleStrategy(id) }
             }
         }
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.borderSubtle }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.glassBorder }
         Label { Layout.fillWidth: true; visible: Boolean(root.operationError); text: root.operationError; color: Theme.statusError; wrapMode: Text.WordWrap; textFormat: Text.PlainText }
-        ListView {
-            id: songList
-            objectName: root.currentPlaylist ? "playlistSongList" : "queueSongList"
-            Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: Theme.spaceSm
-            header: Item { height: 4 }
-            footer: Item { height: 4 }
-            leftMargin: 4
-            rightMargin: 4
-            model: !root.currentPlaylist && !root.searchText && root.queueModel ? root.queueModel : root.visibleItems
-            ScrollBar.vertical: ScrollBar {}
-            delegate: TrackRow {
-                required property var modelData
-                required property int index
-                width: songList.width - 8
-                objectName: (root.currentPlaylist ? "playlistRow" : "queueRow") + root.identity(modelData)
-                song: current && root.duration > 0 ? Object.assign({}, modelData, {duration: root.duration}) : modelData
-                rowIndex: index; compact: root.compact
-                connected: root.connected
-                available: modelData.available === undefined || Boolean(modelData.available)
-                selected: root.selectedId === root.identity(modelData)
-                current: root.currentPlaylist ? Number(modelData.song_id) === Number(root.currentSong.song_id) : modelData.state === "current"
-                playing: root.isPlaying
-                playObjectName: (root.currentPlaylist ? "playPlaylistSong" : "playQueueSong") + root.identity(modelData)
-                menuActions: root.menuActions(modelData)
-                reorderEnabled: root.canReorder
-                onReorderStarted: { root.draggedQueueId = root.identity(modelData); root.dropIndex = index }
-                onReorderMoved: sceneY => root.updateDrop(sceneY)
-                onReorderFinished: root.finishDrag()
-                onReorderCancelled: root.cancelDrag()
-                Rectangle {
-                    width: parent.width; height: 2; color: Theme.accentPrimary
-                    y: root.sourceItems.findIndex(song => root.identity(song) === root.draggedQueueId) < index ? parent.height - height : 0
-                    visible: root.draggedQueueId !== 0 && root.dropIndex === index
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            radius: root.compact ? 0 : Theme.glassRadiusLg
+            color: root.compact ? "transparent" : Theme.glassSurface
+            border.width: root.compact ? 0 : 1
+            border.color: Theme.glassBorder
+            ListView {
+                id: songList
+                objectName: root.currentPlaylist ? "playlistSongList" : "queueSongList"
+                anchors.fill: parent
+                anchors.margins: root.compact ? 0 : 10
+                clip: true; spacing: Theme.spaceSm
+                header: Item { height: 4 }
+                footer: Item { height: 4 }
+                leftMargin: 4
+                rightMargin: 4
+                model: !root.currentPlaylist && !root.searchText && root.queueModel ? root.queueModel : root.visibleItems
+                ScrollBar.vertical: ScrollBar {}
+                delegate: TrackRow {
+                    required property var modelData
+                    required property int index
+                    width: songList.width - 8
+                    objectName: (root.currentPlaylist ? "playlistRow" : "queueRow") + root.identity(modelData)
+                    song: current && root.duration > 0 ? Object.assign({}, modelData, {duration: root.duration}) : modelData
+                    rowIndex: index; compact: root.compact
+                    connected: root.connected
+                    available: modelData.available === undefined || Boolean(modelData.available)
+                    selected: root.selectedId === root.identity(modelData)
+                    current: root.currentPlaylist ? Number(modelData.song_id) === Number(root.currentSong.song_id) : modelData.state === "current"
+                    playing: root.isPlaying
+                    playObjectName: (root.currentPlaylist ? "playPlaylistSong" : "playQueueSong") + root.identity(modelData)
+                    menuActions: root.menuActions(modelData)
+                    reorderEnabled: root.canReorder
+                    onReorderStarted: { root.draggedQueueId = root.identity(modelData); root.dropIndex = index }
+                    onReorderMoved: sceneY => root.updateDrop(sceneY)
+                    onReorderFinished: root.finishDrag()
+                    onReorderCancelled: root.cancelDrag()
+                    Rectangle {
+                        width: parent.width; height: 2; color: Theme.accentPrimary
+                        y: root.sourceItems.findIndex(song => root.identity(song) === root.draggedQueueId) < index ? parent.height - height : 0
+                        visible: root.draggedQueueId !== 0 && root.dropIndex === index
+                    }
+                    onSelectedRequested: root.selectedId = root.identity(modelData)
+                    onActivated: root.playSong(modelData)
+                    onPlayClicked: current ? root.togglePlayPauseRequested() : root.playSong(modelData)
+                    onActionRequested: action => root.songAction(action, modelData)
                 }
-                onSelectedRequested: root.selectedId = root.identity(modelData)
-                onActivated: root.playSong(modelData)
-                onPlayClicked: current ? root.togglePlayPauseRequested() : root.playSong(modelData)
-                onActionRequested: action => root.songAction(action, modelData)
-            }
-            Column {
-                anchors.centerIn: parent; width: parent.width; spacing: Theme.spaceLg
-                visible: songList.count === 0
-                // Empty states get a small original illustration; searches keep the plain message.
-                EmptyStateCat {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    visible: !root.searchText
-                    width: 120; height: 120
+                Column {
+                    anchors.centerIn: parent; width: parent.width; spacing: Theme.spaceLg
+                    visible: songList.count === 0
+                    EmptyStateCat {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        visible: !root.searchText
+                        width: 120; height: 120
+                    }
+                    Label { width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; text: i18n.text(root.searchText ? "no_search_results" : root.currentPlaylist ? "empty_playlist" : "empty_queue", i18n.language); color: Theme.textMuted }
+                    TextButton { anchors.horizontalCenter: parent.horizontalCenter; visible: !root.searchText; text: i18n.text("browse_library", i18n.language); onClicked: root.libraryRequested() }
                 }
-                Label { width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; text: i18n.text(root.searchText ? "no_search_results" : root.currentPlaylist ? "empty_playlist" : "empty_queue", i18n.language); color: Theme.textMuted }
-                TextButton { anchors.horizontalCenter: parent.horizontalCenter; visible: !root.searchText; text: i18n.text("browse_library", i18n.language); onClicked: root.libraryRequested() }
             }
         }
     }
@@ -297,7 +342,7 @@ Item {
         padding: 24; modal: true; focus: true
         closePolicy: root.pendingMethod ? Popup.NoAutoClose : Popup.CloseOnEscape
         onOpened: playlistName.forceActiveFocus()
-        background: Rectangle { objectName: "shortcutBlocker"; color: Theme.bgRaised; radius: Theme.radiusLg; border.color: Theme.borderSubtle }
+        background: Rectangle { objectName: "shortcutBlocker"; color: Theme.glassIsland; radius: Theme.glassRadiusLg; border.color: Theme.glassBorder }
         contentItem: ColumnLayout {
             spacing: Theme.spaceLg
             Label { text: i18n.text(root.editingPlaylist ? "rename_playlist" : "new_playlist", i18n.language); color: Theme.textPrimary; font.pixelSize: Theme.fontDialogTitle }
@@ -326,7 +371,7 @@ Item {
         width: Math.min(360, parent.width - 40); height: Math.min(400, parent.height - 40)
         modal: true; focus: true; padding: 20
         closePolicy: root.pendingMethod ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        background: Rectangle { objectName: "shortcutBlocker"; color: Theme.bgRaised; radius: Theme.radiusLg; border.color: Theme.borderSubtle }
+        background: Rectangle { objectName: "shortcutBlocker"; color: Theme.glassIsland; radius: Theme.glassRadiusLg; border.color: Theme.glassBorder }
         ColumnLayout {
             anchors.fill: parent; spacing: Theme.spaceMd
             Label { text: i18n.text("add_to_playlist", i18n.language); color: Theme.textPrimary; font.pixelSize: Theme.fontDialogTitle }

@@ -6,12 +6,12 @@ Button {
 
     property bool subtle: false
     property color lavenderColor: Theme.accentPrimary
-    property color subtleBg: Theme.bgSurface
-    property color subtleHoverBg: Theme.bgHover
-    property color subtleBorder: Theme.borderSubtle
+    property color subtleBg: Theme.glassSurface
+    property color subtleHoverBg: Theme.glassSurfaceHover
+    property color subtleBorder: Theme.glassBorder
     property color subtleText: Theme.textSecondary
     property color primaryText: Theme.textOnAccent
-    property real cornerRadius: Theme.radiusSm
+    property real cornerRadius: Theme.radiusFull
 
     hoverEnabled: true
     implicitHeight: Math.max(Theme.controlMinHeight, implicitContentHeight + topPadding + bottomPadding)
@@ -28,6 +28,7 @@ Button {
         textFormat: Text.PlainText
         text: button.text
         color: !button.enabled ? Theme.textDisabled : button.subtle ? button.subtleText : button.primaryText
+        opacity: button.enabled ? 1.0 : 0.72
         font: button.font
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
@@ -37,16 +38,16 @@ Button {
     background: Rectangle {
         id: bgRect
         radius: button.cornerRadius
-        border.width: button.subtle ? 1 : 0
-        border.color: !button.enabled ? Theme.bgHover
+        border.width: button.subtle || !button.enabled ? 1 : 0
+        border.color: !button.enabled ? Theme.glassBorderSubtle
                       : button.hovered ? Theme.borderControl
                       : button.subtleBorder
 
-        color: button.subtle ? (!button.enabled ? Theme.bgSurface
-                                : button.down ? Theme.bgSelected
+        color: button.subtle ? (!button.enabled ? Theme.glassSurfaceDisabled
+                                : button.down ? Theme.glassSurfaceActive
                                 : button.hovered ? button.subtleHoverBg
                                 : button.subtleBg)
-                             : (!button.enabled ? Theme.borderSubtle
+                             : (!button.enabled ? Theme.glassSurfaceDisabled
                                 : button.down ? Theme.accentPressed
                                 : button.hovered ? Theme.accentHover
                                 : button.lavenderColor)

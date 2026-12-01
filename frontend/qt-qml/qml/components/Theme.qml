@@ -95,6 +95,41 @@ QtObject {
     // 10. Animation duration (ms) & Accessibility
     // A user preference: recovery windows ignore theme overrides but still honor it.
     readonly property bool reducedMotion: typeof controllers !== "undefined" && controllers.theme ? controllers.theme.reducedMotion : baseTokens.reducedMotion
+    readonly property bool transparentWindow: !recovery && typeof controllers !== "undefined" && controllers.theme && controllers.theme.transparentWindow !== undefined ? Boolean(controllers.theme.transparentWindow) : false
+    readonly property bool ambientGlow: !recovery && typeof controllers !== "undefined" && controllers.theme && controllers.theme.ambientGlow !== undefined ? Boolean(controllers.theme.ambientGlow) : true
+
+    // 11. Glassmorphism & Layout-3 Derived Tokens
+    readonly property int railWidth: 64
+    readonly property int glassRadiusSm: Math.max(10, radiusSm + 6)
+    readonly property int glassRadiusMd: Math.max(16, radiusMd + 10)
+    readonly property int glassRadiusLg: Math.max(20, radiusLg + 12)
+    readonly property color windowBackdrop: transparentWindow
+        ? Qt.rgba(bgCanvas.r, bgCanvas.g, bgCanvas.b, isDark ? 0.58 : 0.72)
+        : bgCanvas
+    readonly property color glassSurface: isDark
+        ? Qt.rgba(1, 1, 1, 0.055)
+        : Qt.rgba(1, 1, 1, 0.68)
+    readonly property color glassSurfaceHover: isDark
+        ? Qt.rgba(1, 1, 1, 0.105)
+        : Qt.rgba(1, 1, 1, 0.84)
+    readonly property color glassSurfaceActive: isDark
+        ? Qt.rgba(accentPrimary.r, accentPrimary.g, accentPrimary.b, 0.22)
+        : Qt.rgba(accentPrimary.r, accentPrimary.g, accentPrimary.b, 0.16)
+    readonly property color glassIsland: isDark
+        ? Qt.rgba(bgRaised.r * 0.7 + 0.04, bgRaised.g * 0.7 + 0.05, bgRaised.b * 0.7 + 0.08, 0.82)
+        : Qt.rgba(1, 1, 1, 0.88)
+    readonly property color glassBorder: isDark
+        ? Qt.rgba(1, 1, 1, 0.12)
+        : Qt.rgba(borderSubtle.r, borderSubtle.g, borderSubtle.b, 0.75)
+    readonly property color glassHighlight: isDark
+        ? Qt.rgba(1, 1, 1, 0.14)
+        : Qt.rgba(1, 1, 1, 0.90)
+    readonly property color glassSurfaceDisabled: isDark
+        ? Qt.rgba(1, 1, 1, 0.025)
+        : Qt.rgba(0, 0, 0, 0.035)
+    readonly property color glassBorderSubtle: isDark
+        ? Qt.rgba(1, 1, 1, 0.07)
+        : Qt.rgba(borderSubtle.r, borderSubtle.g, borderSubtle.b, 0.45)
     readonly property int durationFast: overrides.durationFast !== undefined ? overrides.durationFast : baseTokens.durationFast
     readonly property int durationNormal: overrides.durationNormal !== undefined ? overrides.durationNormal : baseTokens.durationNormal
     readonly property int durationDrawer: overrides.durationDrawer !== undefined ? overrides.durationDrawer : baseTokens.durationDrawer

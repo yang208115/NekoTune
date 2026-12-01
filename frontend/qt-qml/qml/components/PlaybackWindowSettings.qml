@@ -9,7 +9,7 @@ Rectangle {
     required property var translator
     function t(key) { return translator.text(key, translator.language) }
     implicitHeight: content.implicitHeight + 36
-    radius: Theme.radiusMd; color: Theme.bgSurface; border.color: Theme.borderSubtle
+    radius: Theme.glassRadiusMd; color: Theme.glassSurface; border.color: Theme.glassBorder
     ColumnLayout {
         id: content
         anchors.fill: parent; anchors.margins: 18; spacing: Theme.spaceMd

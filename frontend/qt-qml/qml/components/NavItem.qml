@@ -45,10 +45,10 @@ Button {
 
     background: Rectangle {
         id: bg
-        radius: Theme.radiusSm
-        color: item.current ? Theme.bgSelected
-               : item.down ? Theme.bgSelected
-               : item.hovered ? Theme.bgHover
+        radius: Theme.glassRadiusSm
+        color: item.current ? Theme.glassSurfaceActive
+               : item.down ? Theme.glassSurfaceActive
+               : item.hovered ? Theme.glassSurfaceHover
                : "transparent"
         Behavior on color { ColorAnimation { duration: Theme.reducedMotion ? 0 : Theme.durationFast } }
         Rectangle {

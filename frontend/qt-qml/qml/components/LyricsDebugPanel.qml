@@ -26,9 +26,9 @@ Rectangle {
     // The format helpers distinguish absence from a legitimate timestamp of zero.
     readonly property var nextLine: activeIndex >= 0 && activeIndex + 1 < lines.length ? lines[activeIndex + 1] : ({})
 
-    color: Theme.bgSurface
-    radius: Theme.radiusMd
-    border.color: Theme.borderSubtle
+    color: Theme.glassSurface
+    radius: Theme.glassRadiusMd
+    border.color: Theme.glassBorder
     border.width: 1
     ColumnLayout {
         anchors.fill: parent

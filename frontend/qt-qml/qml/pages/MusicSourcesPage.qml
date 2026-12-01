@@ -70,27 +70,33 @@ Item {
         }
     }
     ColumnLayout {
-        anchors.fill: parent; anchors.margins: 24; spacing: 16
+        anchors.fill: parent; anchors.margins: 6; anchors.bottomMargin: 4; spacing: 14
         PageHeading { Layout.fillWidth: true; title: page.t("music_sources"); subtitle: page.t("desktop_sources_hint") }
-        RowLayout {
-            Layout.fillWidth: true; spacing: 12
-            ChoiceField {
-                id: source; objectName: "musicSourcePicker"
-                Layout.preferredWidth: 180
-                model: page.controllers.extensions.browserSources; textRole: "name"; valueRole: "id"
-                Accessible.name: page.t("music_sources")
-                onCurrentValueChanged: {
-                    page.tracks = []; page.cursor = ""; page.message = ""
-                    page.searchRequest = -1; page.loading = false; page.sourceId = currentValue || ""
+        GlassCard {
+            Layout.fillWidth: true
+            implicitHeight: sourceSearchRow.implicitHeight + 24
+            RowLayout {
+                id: sourceSearchRow
+                anchors.fill: parent; anchors.margins: 12; spacing: 12
+                ChoiceField {
+                    id: source; objectName: "musicSourcePicker"
+                    Layout.preferredWidth: 180
+                    model: page.controllers.extensions.browserSources; textRole: "name"; valueRole: "id"
+                    Accessible.name: page.t("music_sources")
+                    onCurrentValueChanged: {
+                        page.tracks = []; page.cursor = ""; page.message = ""
+                        page.searchRequest = -1; page.loading = false; page.sourceId = currentValue || ""
+                    }
                 }
+                InputField {
+                    id: query; objectName: "musicSourceSearch"
+                    Layout.fillWidth: true; placeholderText: page.t("search")
+                    cornerRadius: Theme.radiusFull
+                    Accessible.name: placeholderText
+                    onAccepted: page.search(false)
+                }
+                TextButton { text: page.t("search"); enabled: page.transport.connected && !page.loading && source.count > 0; onClicked: page.search(false) }
             }
-            InputField {
-                id: query; objectName: "musicSourceSearch"
-                Layout.fillWidth: true; placeholderText: page.t("search")
-                Accessible.name: placeholderText
-                onAccepted: page.search(false)
-            }
-            TextButton { text: page.t("search"); enabled: page.transport.connected && !page.loading && source.count > 0; onClicked: page.search(false) }
         }
         Label {
             Layout.fillWidth: true
@@ -99,40 +105,42 @@ Item {
             color: Theme.statusWarning; textFormat: Text.PlainText; wrapMode: Text.WordWrap
         }
         Label { visible: source.count === 0; text: page.t("music_sources_empty"); color: Theme.textMuted; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.borderSubtle }
-        ListView {
+        GlassCard {
             Layout.fillWidth: true; Layout.fillHeight: true
-            clip: true; spacing: 2; model: page.tracks
-            ScrollBar.vertical: ScrollBar {}
-            delegate: TrackRow {
-                id: row
-                required property var modelData
-                required property int index
-                width: ListView.view.width
-                song: modelData; rowIndex: index
-                selected: page.selectedIndex === index
-                connected: page.transport.connected
-                showAlbum: width >= 900
-                menuActions: [
-                    {key: "play", label: page.t("extension_play"), enabled: page.transport.connected},
-                    {key: "queue", label: page.t("extension_enqueue"), enabled: page.transport.connected},
-                    {key: "playlist", label: page.t("extension_playlist"), enabled: page.transport.connected && page.controllers.playlists.model.items.length > 0},
-                    {key: "download", label: page.t("extension_download"), enabled: page.transport.connected}
-                ]
-                onSelectedRequested: page.selectedIndex = index
-                onActivated: page.act("enqueue", modelData, {play: true})
-                onPlayClicked: page.act("enqueue", modelData, {play: true})
-                onActionRequested: action => {
-                    if (action === "play") page.act("enqueue", modelData, {play: true})
-                    else if (action === "queue") page.act("enqueue", modelData)
-                    else if (action === "download") page.act("download", modelData)
-                    else {
-                        page.playlistTrack = modelData; page.playlistSource = page.sourceId
-                        page.playlistError = ""; playlistDialog.open()
+            ListView {
+                anchors.fill: parent; anchors.margins: 10
+                clip: true; spacing: 2; model: page.tracks
+                ScrollBar.vertical: ScrollBar {}
+                delegate: TrackRow {
+                    id: row
+                    required property var modelData
+                    required property int index
+                    width: ListView.view.width
+                    song: modelData; rowIndex: index
+                    selected: page.selectedIndex === index
+                    connected: page.transport.connected
+                    showAlbum: width >= 900
+                    menuActions: [
+                        {key: "play", label: page.t("extension_play"), enabled: page.transport.connected},
+                        {key: "queue", label: page.t("extension_enqueue"), enabled: page.transport.connected},
+                        {key: "playlist", label: page.t("extension_playlist"), enabled: page.transport.connected && page.controllers.playlists.model.items.length > 0},
+                        {key: "download", label: page.t("extension_download"), enabled: page.transport.connected}
+                    ]
+                    onSelectedRequested: page.selectedIndex = index
+                    onActivated: page.act("enqueue", modelData, {play: true})
+                    onPlayClicked: page.act("enqueue", modelData, {play: true})
+                    onActionRequested: action => {
+                        if (action === "play") page.act("enqueue", modelData, {play: true})
+                        else if (action === "queue") page.act("enqueue", modelData)
+                        else if (action === "download") page.act("download", modelData)
+                        else {
+                            page.playlistTrack = modelData; page.playlistSource = page.sourceId
+                            page.playlistError = ""; playlistDialog.open()
+                        }
                     }
                 }
+                BusyIndicator { anchors.centerIn: parent; running: page.loading; visible: running }
             }
-            BusyIndicator { anchors.centerIn: parent; running: page.loading; visible: running }
         }
         TextButton {
             Layout.alignment: Qt.AlignHCenter
@@ -148,7 +156,7 @@ Item {
         padding: 24; modal: true; focus: true
         closePolicy: page.playlistRequest >= 0 ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
         onClosed: query.forceActiveFocus()
-        background: Rectangle { objectName: "shortcutBlocker"; color: Theme.bgRaised; radius: Theme.radiusLg; border.color: Theme.borderSubtle }
+        background: Rectangle { objectName: "shortcutBlocker"; color: Theme.glassIsland; radius: Theme.glassRadiusLg; border.color: Theme.glassBorder }
         contentItem: ColumnLayout {
             spacing: 16
             Label { text: page.t("extension_playlist"); color: Theme.textPrimary; font.pixelSize: Theme.fontDialogTitle }
