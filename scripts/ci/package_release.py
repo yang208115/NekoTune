@@ -233,7 +233,7 @@ def validate_image_runtime(stage: Path, platform: str) -> None:
 def validate_audio_runtime(stage: Path, platform: str) -> None:
     """Reject archives missing a playback/DSP library or the Qt fallback plugin."""
     library_dir = stage / ("lib" if platform == "linux" else "bin")
-    for component in ("avformat", "avcodec", "avutil", "swresample", "avfilter"):
+    for component in ("avformat", "avcodec", "avutil", "swresample"):
         pattern = f"lib{component}.so*" if platform == "linux" else f"{component}-*.dll"
         if not any(path.is_file() for path in library_dir.glob(pattern)):
             raise RuntimeError(f"Incomplete audio runtime: {component} missing from {library_dir}")
@@ -293,7 +293,7 @@ def main() -> None:
     )
     (licenses / "THIRD-PARTY.md").write_text(
         "This distribution includes Qt (LGPL/GPL), QtKeychain (BSD), "
-        "FFmpeg (avformat, avcodec, avutil, swresample, avfilter) and their dependencies.\n"
+        "FFmpeg (avformat, avcodec, avutil, swresample) and their dependencies.\n"
         "Qt source and licenses: https://code.qt.io/ and https://www.qt.io/licensing/\n"
         "QtKeychain source: https://github.com/frankosterfeld/qtkeychain/tree/0.17.0\n"
         "FFmpeg source and licenses: https://ffmpeg.org/legal.html\n"

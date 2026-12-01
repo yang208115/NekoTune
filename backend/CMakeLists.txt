@@ -1,3 +1,5 @@
+add_subdirectory(audio_engine)
+
 add_library(nekotune_domain STATIC
     domain/appearance/appearance_backend.h
     domain/extensions/extension_backend.h
@@ -86,7 +88,7 @@ add_library(nekotune_infrastructure STATIC
     infrastructure/playback/qt_playback_backend.cpp
 )
 target_link_libraries(nekotune_infrastructure PUBLIC nekotune_domain nekotune_storage nekotune_paths nekotune_theme_resolution Qt6::Network Qt6::Gui Qt6::Multimedia)
-target_link_libraries(nekotune_infrastructure PRIVATE qt6keychain PkgConfig::FFMPEG Threads::Threads)
+target_link_libraries(nekotune_infrastructure PRIVATE nekotune_audio_engine qt6keychain PkgConfig::FFMPEG Threads::Threads)
 qt_add_resources(nekotune_infrastructure "nekotune_theme_catalog"
     PREFIX "/nekotune"
     BASE "${CMAKE_SOURCE_DIR}/shared"

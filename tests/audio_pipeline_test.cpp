@@ -239,29 +239,38 @@ class AudioPipelineTest : public QObject {
         PcmRenderer renderer(48000, a);
         renderer.preload(b, {b->source, 42, TransitionStrategy::Gapless, 0});
         renderer.authorize(42);
-        PcmDsp dsp(48000);
+        PcmDsp dsp(48000, PcmDsp::LatencyOutput::IncludePriming);
         PcmOutputClock clock;
+        const auto delay = qint64(dsp.latencyFrames());
+        QCOMPARE(delay, qint64(192));
+        clock.reset(delay);
         std::vector<float> captured;
         renderer.finishAfterCurrent();
         while (!renderer.finished()) {
-            auto pcm = dsp.process(renderer.render(511));
-            captured.insert(captured.end(), pcm.begin(), pcm.end());
+            auto pcm = renderer.render(511);
+            const auto output = dsp.processInPlace(pcm);
+            captured.insert(captured.end(), output.begin(), output.end());
             auto events = renderer.takeBoundaries();
             for (const auto &event : events)
                 if (event.token)
                     renderer.finishAfterCurrent();
             clock.append(std::move(events));
         }
-        auto tail = dsp.finish();
+        auto tail = dsp.drain();
         captured.insert(captured.end(), tail.begin(), tail.end());
-        QCOMPARE(captured.size(), size_t(4096 * 2));
+        QCOMPARE(captured.size(), size_t((4096 + delay) * 2));
+        QVERIFY(std::all_of(captured.begin(), captured.begin() + 2 * delay, [](float sample) { return sample == 0; }));
+        QCOMPARE(clock.mediaFrame(delay - 1), qint64(0));
+        QCOMPARE(clock.mediaFrame(delay + 1), qint64(1));
         QVERIFY(clock.advance(0).empty());
-        QVERIFY(clock.advance(2047).empty());
-        auto started = clock.advance(2048);
+        QVERIFY(clock.advance(2047 + delay).empty());
+        auto started = clock.advance(2048 + delay);
         QCOMPARE(started.size(), size_t(2));
         QCOMPARE(started.front().token, quint64(42));
+        QCOMPARE(started.front().frame, qint64(2048));
         QVERIFY(clock.advance(1000).empty()); // A paused/backward device clock cannot replay a boundary.
-        auto ended = clock.advance(4096);
+        QVERIFY(clock.advance(4095 + delay).empty());
+        auto ended = clock.advance(4096 + delay);
         QCOMPARE(ended.size(), size_t(1));
         QVERIFY(ended.front().ended);
     }

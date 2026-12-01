@@ -13,14 +13,18 @@ class PcmGainEnvelope final {
     double current = 1, target = 1, step = 0;
     int remaining = 0;
 };
-// A persistent filter graph; control updates never reset its delay or IIR state.
+// Adapter for the continuous stereo playback stream.
 class PcmDsp final {
   public:
-    explicit PcmDsp(int sampleRate);
+    enum class LatencyOutput { TrimPriming, IncludePriming };
+    explicit PcmDsp(int sampleRate, LatencyOutput mode = LatencyOutput::TrimPriming);
     ~PcmDsp();
     void setSettings(const EqualizerSettings &settings);
     std::vector<float> process(std::span<const float> samples);
     std::vector<float> finish();
+    std::span<const float> processInPlace(std::span<float> samples);
+    std::span<const float> drain();
+    std::size_t latencyFrames() const noexcept;
     QString error() const;
 
   private:

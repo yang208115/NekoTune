@@ -164,7 +164,7 @@ class AudioRuntimePackagingTest(unittest.TestCase):
                 library_dir = stage / ("lib" if platform == "linux" else "bin")
                 library_dir.mkdir()
                 libraries = []
-                for component in ("avformat", "avcodec", "avutil", "swresample", "avfilter"):
+                for component in ("avformat", "avcodec", "avutil", "swresample"):
                     name = f"lib{component}.so.1" if platform == "linux" else f"{component}-1.dll"
                     library = library_dir / name
                     library.write_bytes(b"library")

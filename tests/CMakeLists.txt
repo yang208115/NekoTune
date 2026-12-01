@@ -233,3 +233,8 @@ nekotune_add_qt_test(NAME nekotune_audio_pipeline_network_test COMMAND nekotune_
 add_executable(nekotune_pcm_capture_test pcm_capture_test.cpp)
 target_link_libraries(nekotune_pcm_capture_test PRIVATE nekotune_core Qt6::Test Threads::Threads)
 nekotune_add_qt_test(NAME nekotune_pcm_capture_test COMMAND nekotune_pcm_capture_test)
+
+add_executable(nekotune_audio_engine_test audio_engine_test.cpp)
+set_target_properties(nekotune_audio_engine_test PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+target_link_libraries(nekotune_audio_engine_test PRIVATE nekotune_audio_engine Threads::Threads)
+add_test(NAME nekotune_audio_engine_test COMMAND nekotune_audio_engine_test)

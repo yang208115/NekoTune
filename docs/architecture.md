@@ -78,6 +78,7 @@ backend/
 │   ├── lyrics/                 # 歌词服务、播放协调与封面解析
 │   └── extensions/             # 扩展管理服务、音乐来源业务编排
 ├── storage/                    # SQLite 会话与歌曲、队列、歌单、标签仓储
+├── audio_engine/               # 无 Qt 依赖的 C++20 DSP 机架与响度测量
 ├── infrastructure/
 │   ├── library/                # 文件检查、时长读取与托管资源目录
 │   ├── playback/               # FFmpeg／Qt 播放、连续 PCM 管线、DSP 与设备输出
@@ -186,7 +187,7 @@ FFmpeg 解码器分别在工作线程读取当前与预加载源，输出经一�
 
 Crossfade 只在自然结束时使用等功率曲线，时长 0–12 秒、默认关闭，并限制为两首各自时长的一半。同专辑与艺人、同碟连续曲号且非随机／插播时优先 Gapless，单曲循环也使用 Gapless。首次非零下一首权重对应的输出帧切换曲目身份；暂停冻结过渡，seek 与手动导航取消尾音。
 
-DSP 为持久的前级、10 个 `equalizer`、`alimiter` 和浮点输出格式滤镜。运行时命令以约 20 ms 小步更新参数，关闭 EQ 平滑回到单位增益而保留滤镜状态。频段为 31 Hz–16 kHz，增益与前级均为 ±12 dB；自动余量按最大正增益降低前级，限幅关闭自动补偿增益，延迟补偿保证输出帧序号与边界一致。`AudioSettingsService` 先保存再应用配置，Qt 回退期间保留但停用 DSP 设置。
+`nekotune_audio_engine` 是纯 C++20 静态库。可重排效果区与固定后级共享 SeqLock 配置快照，渲染线程在块边界读取完整快照。效果区切换经约 20 ms 干湿淡出后应用最新机架。后级依次处理自动余量、4 ms 前瞻 True-Peak 限幅和可选只读电平计。播放适配器将固定延迟传给 `PcmOutputClock`，使设备消耗的帧序号与曲目边界对齐。`AudioSettingsService` 先保存再应用配置，Qt 回退期间保留但停用 DSP 设置。
 
 ### 曲库、歌单与标签
 

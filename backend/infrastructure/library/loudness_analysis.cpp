@@ -1,5 +1,6 @@
 #include "infrastructure/library/loudness_analysis.h"
 #include "app_paths.h"
+#include "audio_engine/ebu_r128.h"
 #include "infrastructure/library/audio_duration.h"
 #include "infrastructure/playback/pcm_decoder.h"
 #include "infrastructure/playback/pcm_renderer.h"
@@ -8,16 +9,11 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
-#include <cstring>
-extern "C" {
-#include <libavfilter/avfilter.h>
-#include <libavfilter/buffersink.h>
-#include <libavfilter/buffersrc.h>
-}
+#include <algorithm>
+#include <cmath>
 
 namespace nekotune {
 namespace {
@@ -59,77 +55,11 @@ std::optional<double> number(const QJsonObject &record, const char *name, bool p
         return n;
     return {};
 }
-class Meter {
-  public:
-    AVFilterGraph *graph = avfilter_graph_alloc();
-    AVFilterContext *input = nullptr, *output = nullptr;
-    qint64 frames = 0;
-    double loudness = -70, peak = 0;
-    bool valid = false;
-    Meter() {
-        if (!graph)
-            return;
-        graph->nb_threads = 1;
-        for (const auto *name : {"abuffer", "ebur128", "abuffersink"})
-            if (!avfilter_get_by_name(name))
-                return;
-        AVFilterContext *meter = nullptr;
-        valid = avfilter_graph_create_filter(&input, avfilter_get_by_name("abuffer"), "input",
-                                             "sample_rate=48000:sample_fmt=flt:channel_layout=stereo:time_base=1/48000",
-                                             nullptr, graph) >= 0 &&
-                avfilter_graph_create_filter(&meter, avfilter_get_by_name("ebur128"), "meter",
-                                             "metadata=1:peak=true:framelog=verbose", nullptr, graph) >= 0 &&
-                avfilter_graph_create_filter(&output, avfilter_get_by_name("abuffersink"), "output", nullptr, nullptr,
-                                             graph) >= 0 &&
-                avfilter_link(input, 0, meter, 0) >= 0 && avfilter_link(meter, 0, output, 0) >= 0 &&
-                avfilter_graph_config(graph, nullptr) >= 0;
-    }
-    ~Meter() { avfilter_graph_free(&graph); }
-    bool collect() {
-        AVFrame *frame = av_frame_alloc();
-        if (!frame)
-            return false;
-        int result;
-        while ((result = av_buffersink_get_frame(output, frame)) >= 0) {
-            if (const auto *entry = av_dict_get(frame->metadata, "lavfi.r128.I", nullptr, 0))
-                loudness = QString::fromUtf8(entry->value).toDouble();
-            if (const auto *entry = av_dict_get(frame->metadata, "lavfi.r128.true_peak", nullptr, 0))
-                peak = std::max(peak, QString::fromUtf8(entry->value).toDouble());
-            av_frame_unref(frame);
-        }
-        av_frame_free(&frame);
-        return result == AVERROR(EAGAIN) || result == AVERROR_EOF;
-    }
-    bool push(const std::vector<float> &pcm) {
-        if (!valid)
-            return false;
-        AVFrame *frame = av_frame_alloc();
-        if (!frame)
-            return false;
-        frame->format = AV_SAMPLE_FMT_FLT;
-        frame->sample_rate = 48000;
-        frame->ch_layout = AV_CHANNEL_LAYOUT_STEREO;
-        frame->nb_samples = int(pcm.size() / 2);
-        frame->pts = frames;
-        int result = av_frame_get_buffer(frame, 0);
-        if (result >= 0) {
-            std::memcpy(frame->data[0], pcm.data(), pcm.size() * sizeof(float));
-            for (float sample : pcm)
-                peak = std::max(peak, double(std::abs(sample)));
-            result = av_buffersrc_add_frame_flags(input, frame, AV_BUFFERSRC_FLAG_KEEP_REF);
-        }
-        frames += frame->nb_samples;
-        av_frame_free(&frame);
-        return result >= 0 && collect();
-    }
-    bool finish() { return valid && av_buffersrc_add_frame_flags(input, nullptr, 0) >= 0 && collect(); }
-    std::optional<double> gain() const {
-        // Below the absolute gate (including digital silence) has no usable integrated loudness.
-        if (frames < 19200 || peak <= 0 || !std::isfinite(loudness) || loudness <= -69.9)
-            return {};
-        return std::clamp(-18.0 - loudness, -60.0, 60.0);
-    }
-};
+std::optional<double> replayGain(const audio::EbuR128 &meter) {
+    if (const auto loudness = meter.integratedLufs())
+        return std::clamp(-18.0 - *loudness, -60.0, 60.0);
+    return {};
+}
 } // namespace
 ReplayGainData readLoudnessCache(const QString &path) {
     const auto record = readRecord(fingerprint(path));
@@ -212,21 +142,16 @@ Result<void> LoudnessAnalysis::start(const QVector<LoudnessAnalysisGroup> &group
                     Qt::QueuedConnection);
                 continue;
             }
-            Meter album;
+            audio::EbuR128 album;
             QVector<QJsonObject> records;
             bool failed = false;
             for (const auto &path : group.paths) {
                 if (m_cancelled)
                     break;
                 auto decoder = std::make_shared<PcmDecoder>(QUrl::fromLocalFile(path), 0, 256 * 1024);
-                PcmRenderer renderer(48000, decoder);
+                PcmRenderer renderer(audio::EbuR128::SampleRate, decoder);
                 renderer.finishAfterCurrent();
-                Meter track;
-                if (!track.valid || !album.valid) {
-                    error = "Unable to create EBU R128 meter";
-                    failed = true;
-                    break;
-                }
+                audio::EbuR128 track;
                 while (!m_cancelled && !renderer.finished()) {
                     const auto info = decoder->info();
                     if (!info.error.isEmpty()) {
@@ -239,7 +164,7 @@ Result<void> LoudnessAnalysis::start(const QVector<LoudnessAnalysisGroup> &group
                         QThread::msleep(5);
                         continue;
                     }
-                    if (!track.push(pcm) || !album.push(pcm)) {
+                    if (!track.push(pcm) || (group.album && !album.push(pcm))) {
                         error = "Loudness measurement failed";
                         failed = true;
                         break;
@@ -252,13 +177,9 @@ Result<void> LoudnessAnalysis::start(const QVector<LoudnessAnalysisGroup> &group
                 decoder->cancel();
                 if (failed || m_cancelled)
                     break;
-                if (!track.finish()) {
-                    error = "Loudness measurement drain failed";
-                    failed = true;
-                    break;
-                }
-                QJsonObject record{{"version", 1}, {"track_peak", track.peak}};
-                if (const auto gain = track.gain())
+                track.finish();
+                QJsonObject record{{"version", 1}, {"track_peak", track.truePeak()}};
+                if (const auto gain = replayGain(track))
                     record.insert("track_gain", *gain);
                 records.append(record);
                 QMetaObject::invokeMethod(
@@ -271,11 +192,8 @@ Result<void> LoudnessAnalysis::start(const QVector<LoudnessAnalysisGroup> &group
             }
             if (m_cancelled)
                 break;
-            if (failed || !album.finish()) {
-                if (error.isEmpty())
-                    error = "Album measurement failed";
+            if (failed)
                 continue;
-            }
             for (auto it = members.begin(); it != members.end(); ++it)
                 if (it.value().toString().isEmpty() || fingerprint(it.key()) != it.value().toString())
                     failed = true;
@@ -283,11 +201,13 @@ Result<void> LoudnessAnalysis::start(const QVector<LoudnessAnalysisGroup> &group
                 error = "Audio changed during analysis; results discarded";
                 continue;
             }
+            album.finish();
+            const auto albumGain = replayGain(album);
             for (qsizetype i = 0; i < records.size() && !m_cancelled; ++i) {
                 auto record = records[i];
-                if (group.album && album.gain()) {
-                    record.insert("album_gain", *album.gain());
-                    record.insert("album_peak", album.peak);
+                if (albumGain) {
+                    record.insert("album_gain", *albumGain);
+                    record.insert("album_peak", album.truePeak());
                     record.insert("members", members);
                 }
                 const auto &path = group.paths[i];

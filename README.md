@@ -36,7 +36,7 @@ NekoTune 是一款本地优先的 Linux／Windows 桌面音乐播放器，使用
 - CMake 3.28+、支持 C++20 的编译器和 `pkg-config`。
 - Qt 6.6+：Core、Gui、Widgets、Network、Sql、Multimedia、Quick、Qml、QuickControls2、Test、QuickTest；保持音高的倍速功能需要 Qt 6.10+，Linux 发布工作流使用 6.11.2。
 - Linux 桌面集成另需 Qt DBus 开发包；自动化总线测试需要 `dbus-run-session`，可选安装 `playerctl` 验证客户端互操作。
-- Zlib 和 FFmpeg 开发库：`libavformat`、`libavutil`、`libavcodec`、`libswresample`、`libavfilter`。
+- Zlib 和 FFmpeg 开发库：`libavformat`、`libavutil`、`libavcodec`、`libswresample`。
 - QtKeychain 0.17+ 的 Qt6 开发包，CMake 包名为 `Qt6Keychain`。
 - Linux 还需 `libsecret-1` 开发库，用于读取并迁移旧版系统密钥库条目。建议安装 `libpulse` 14+ 开发库（Debian/Ubuntu：`libpulse-dev`），以便直接选择同一声卡下的耳机／扬声器端口；兼容 PulseAudio 和 PipeWire 的 Pulse 服务，未编入此支持时仍可选择 Qt 音频设备。
 - 扩展以 C++ 原生库在后端进程内加载，不需要 Node.js。原生扩展使用 SDK 3.0.0 与清单 `apiVersion: 3`，纯界面与主题包接受 `apiVersion` 1–3。扩展运行时支持 Linux 和 Windows x86_64，扩展必须与宿主使用同一工具链和 Qt 小版本构建，详见 [扩展文档](docs/extensions.md)。

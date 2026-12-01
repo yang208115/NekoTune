@@ -93,11 +93,13 @@ class PcmOutputWorker final : public QObject {
     void createRenderer() {
         renderer = std::make_unique<PcmRenderer>(rate, loaded);
         renderer->setReplayGain(replayGain);
-        dsp = std::make_unique<PcmDsp>(rate);
+        dsp = std::make_unique<PcmDsp>(rate, PcmDsp::LatencyOutput::IncludePriming);
         dsp->setSettings(equalizer);
+        clock.reset(dsp->latencyFrames());
     }
     qint64 position() const {
-        return publicBaseMs + (rate > 0 ? std::max<qint64>(0, consumed - publicStart) * 1000 / rate : 0);
+        return publicBaseMs +
+               (rate > 0 ? std::max<qint64>(0, clock.mediaFrame(consumed) - publicStart) * 1000 / rate : 0);
     }
     void selectDevice(const QAudioDevice &value) {
         if (device == value)
@@ -195,7 +197,7 @@ class PcmOutputWorker final : public QObject {
             return;
         consumed = std::max(consumed,
                             std::min(writtenBytes / format.bytesPerFrame(), sink->processedUSecs() * rate / 1000000));
-        if (consumed > 0 && !started && playing) {
+        if (clock.mediaFrame(consumed) > 0 && !started && playing) {
             started = true;
             post([](auto &backend) { emit backend.stateChanged(PlayerState::Playing); });
         }
@@ -243,7 +245,7 @@ class PcmOutputWorker final : public QObject {
                 });
             }
         }
-        if (seeking && (consumed > 0 || !playing) && reportedReady &&
+        if (seeking && (clock.mediaFrame(consumed) > 0 || !playing) && reportedReady &&
             (loaded->info().decodedFrames > 0 || loaded->info().eof)) {
             seeking = false;
             post([value = position()](auto &backend) {
@@ -301,7 +303,7 @@ class PcmOutputWorker final : public QObject {
             emit backend.audioOutputError(message);
         });
     }
-    void appendOutput(const std::vector<float> &samples) {
+    void appendOutput(std::span<const float> samples) {
         if (samples.empty())
             return;
         const int frames = int(samples.size() / 2);
@@ -331,7 +333,7 @@ class PcmOutputWorker final : public QObject {
             playing = false;
             if (sink)
                 sink->reset();
-            post([info, eligible = consumed == 0 && info.fallbackEligible](auto &backend) {
+            post([info, eligible = clock.mediaFrame(consumed) == 0 && info.fallbackEligible](auto &backend) {
                 emit backend.decoderFailure(info.error, eligible);
             });
             return;
@@ -404,10 +406,10 @@ class PcmOutputWorker final : public QObject {
                 auto pcm = renderer->render(512);
                 budget -= 512;
                 clock.append(renderer->takeBoundaries());
-                appendOutput(dsp->process(pcm));
+                appendOutput(dsp->processInPlace(pcm));
                 if (renderer->finished() && !drainedDsp) {
                     drainedDsp = true;
-                    appendOutput(dsp->finish());
+                    appendOutput(dsp->drain());
                 }
                 if (!dsp->error().isEmpty()) {
                     outputError(dsp->error());

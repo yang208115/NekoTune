@@ -1,0 +1,71 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+
+namespace nekotune::audio {
+
+class IDspModule {
+  public:
+    virtual ~IDspModule() = default;
+    // Allocate audio buffers here. Processing and resetting run on the render
+    // thread and must not allocate or wait.
+    virtual void prepare(int sampleRate, std::size_t maxBlockSize, std::size_t channels) = 0;
+    virtual void reset() noexcept = 0;
+    // Interleaved PCM. Both offsets and lengths count frames per channel.
+    virtual void processBlock(std::span<float> buffer, std::size_t startSample,
+                              std::size_t numSamples) noexcept = 0;
+    virtual bool isActive() const noexcept = 0;
+    virtual bool hasClippingRisk() const noexcept = 0;
+    virtual std::size_t latencyFrames() const noexcept = 0;
+};
+
+inline constexpr std::array<int, 10> EqualizerFrequencies{31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000};
+inline constexpr std::size_t MaxEffects = 8;
+inline constexpr std::uint32_t EqualizerEffect = 1;
+
+struct RackSettings {
+    // Slot 0 is the ten-band EQ. Additional slots follow registration order.
+    std::array<unsigned, MaxEffects> order{0, 1, 2, 3, 4, 5, 6, 7};
+    std::uint32_t enabledEffects = 0;
+    bool limiterEnabled = false;
+    bool meterEnabled = false;
+    bool autoHeadroom = true;
+    double preampDb = 0;
+    std::array<double, EqualizerFrequencies.size()> gainsDb{};
+};
+
+class DspChain final : public IDspModule {
+  public:
+    // Effects remain owned by the caller and must outlive the chain. Their
+    // latency and active status are fixed between prepare calls.
+    explicit DspChain(std::span<IDspModule *const> effects = {});
+    ~DspChain() override;
+
+    // Preparation/reset have exclusive access. The first render adopts its
+    // configuration immediately. While running, publish from one control
+    // thread and query/process from one render thread.
+    void prepare(int sampleRate, std::size_t maxBlockSize, std::size_t channels) override;
+    void reset() noexcept override;
+    bool publish(const RackSettings &settings) noexcept;
+    void processBlock(std::span<float> buffer, std::size_t startSample,
+                      std::size_t numSamples) noexcept override;
+    bool isActive() const noexcept override;
+    bool hasClippingRisk() const noexcept override;
+    // Latency of the wet path installed by the render thread.
+    std::size_t latencyFrames() const noexcept override;
+    // Fixed limiter delay after prepare, including before the first render.
+    std::size_t lookaheadLatencyFrames() const noexcept;
+
+    // Most recent block's peak, read from any thread. Metering leaves PCM intact.
+    float peakLevel() const noexcept;
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> d;
+};
+
+} // namespace nekotune::audio
