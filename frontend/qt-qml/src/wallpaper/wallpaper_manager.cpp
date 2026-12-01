@@ -1,4 +1,6 @@
 #include "wallpaper/wallpaper_manager.h"
+#include "wallpaper/flying_lyrics_controller.h"
+#include "wallpaper/wallpaper_blur_provider.h"
 #include "app_paths.h"
 #include "ipc_client.h"
 #include "controllers/app_controllers.h"
@@ -30,7 +32,8 @@ bool valid(const QString &key, const QVariant &value) {
         return value == "primary" || value == "all" || value == "selected";
     if (key == "style")
         return value.metaType().id() == QMetaType::QString &&
-               (value == "classic" || value == "vinyl" || value == "lyrics" || value == "theme");
+               (value == "classic" || value == "vinyl" || value == "lyrics" || value == "flying" ||
+                value == "theme");
     if (key == "themeWallpaper")
         return value.metaType().id() == QMetaType::QString && value.toString().size() <= 200;
     if (key == "screenId")
@@ -49,6 +52,7 @@ WallpaperContext::WallpaperContext(WallpaperManager *manager, AppControllers *ap
     : QObject(manager), m_manager(manager), m_app(app), m_client(client) {
     connect(manager, &WallpaperManager::changed, this, &WallpaperContext::preferencesChanged);
     connect(manager, &WallpaperManager::dataReadyChanged, this, &WallpaperContext::playbackStateChanged);
+    connect(manager, &WallpaperManager::blurChanged, this, &WallpaperContext::blurChanged);
     connect(client, &IpcClient::connectedChanged, this, &WallpaperContext::playbackStateChanged);
     connect(app->playback, &PlaybackController::songChanged, this, &WallpaperContext::songChanged);
     connect(app->playback, &PlaybackController::songChanged, this, &WallpaperContext::playbackStateChanged);
@@ -57,6 +61,8 @@ WallpaperContext::WallpaperContext(WallpaperManager *manager, AppControllers *ap
     connect(app->playback, &PlaybackController::playbackRateChanged, this, &WallpaperContext::playbackRateChanged);
     connect(app->playback, &PlaybackController::stateChanged, this, &WallpaperContext::playbackStateChanged);
     connect(app->lyrics, &LyricsController::changed, this, &WallpaperContext::lyricsChanged);
+    m_flyingLyrics = new FlyingLyricsController(this);
+    m_flyingLyrics->bindContext(this);
 }
 
 void WallpaperContext::setWindow(QWindow *window) {
@@ -86,10 +92,17 @@ bool WallpaperContext::updating() const {
 }
 QVariantMap WallpaperContext::preferences() const { return m_manager->settings(); }
 QObject *WallpaperContext::screen() const { return m_window ? m_window->screen() : QGuiApplication::primaryScreen(); }
+QString WallpaperContext::blurredCoverUrl() const { return m_manager ? m_manager->blurredCoverUrl() : QString{}; }
+QColor WallpaperContext::dominantColor() const { return m_manager ? m_manager->dominantColor() : QColor{}; }
+bool WallpaperContext::blurReady() const { return m_manager && m_manager->blurReady(); }
+QObject *WallpaperContext::flyingLyrics() const { return m_flyingLyrics; }
 
 WallpaperManager::WallpaperManager(QObject *parent, std::unique_ptr<WallpaperPlatform> platform)
     : QObject(parent), m_platform(platform ? std::move(platform) : createWallpaperPlatform()),
+      m_blurCache(std::make_shared<WallpaperBlurCache>()),
+      m_blurController(new WallpaperBlurController(this, m_blurCache)),
       m_settings(defaults) {
+    connect(m_blurController, &WallpaperBlurController::changed, this, &WallpaperManager::blurChanged);
     connect(this, &WallpaperManager::changed, this, &WallpaperManager::outputsChanged);
     const auto saved = nekotune::AppPaths::setting("wallpaper").toObject().toVariantMap();
     for (auto it = saved.begin(); it != saved.end(); ++it)
@@ -127,6 +140,7 @@ void WallpaperManager::initialize(QQmlEngine *engine, IpcClient *client) {
     if (m_engine || m_stopping || !engine || !client)
         return;
     m_engine = engine;
+    engine->addImageProvider(QStringLiteral("wallpaper-blur"), new WallpaperBlurProvider(m_blurCache));
     // The socket may connect before the complete snapshot. Do not animate stale
     // controller data until server.connected has been delivered to controllers.
     connect(client, &IpcClient::connectedChanged, this, [this, client] {
@@ -162,6 +176,26 @@ QVariantMap WallpaperManager::audioAnalysis() const {
             {"reason", "wallpaper_spectrum_extension"},
             {"source", "none"},
             {"bands", QVariantList{}}};
+}
+
+QObject *WallpaperManager::blurController() const { return m_blurController; }
+QString WallpaperManager::blurredCoverUrl() const {
+    return m_blurController ? m_blurController->blurredImageUrl() : QString{};
+}
+QColor WallpaperManager::dominantColor() const {
+    return m_blurController ? m_blurController->dominantColor() : QColor{};
+}
+bool WallpaperManager::blurReady() const {
+    return m_blurController && m_blurController->ready();
+}
+void WallpaperManager::requestCoverBlur(const QString &songId, const QString &coverUrl) {
+    if (m_stopping || !m_blurController)
+        return;
+    m_blurController->requestBlur(songId, coverUrl);
+}
+void WallpaperManager::clearCoverBlur() {
+    if (m_blurController)
+        m_blurController->clear();
 }
 
 QString WallpaperManager::screenId(QScreen *screen) {
@@ -478,6 +512,8 @@ void WallpaperManager::shutdown() {
         return;
     m_stopping = true;
     m_health.stop();
+    if (m_blurController)
+        m_blurController->clear();
     m_requested = false;
     m_dataReady = false;
     emit dataReadyChanged();

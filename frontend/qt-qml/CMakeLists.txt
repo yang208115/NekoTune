@@ -6,6 +6,8 @@ target_sources(nekotune_frontend PRIVATE src/platform/system_media_bridge.cpp sr
     src/platform/playback_window_controller.cpp src/platform/playback_window_controller.h)
 target_sources(nekotune_frontend PRIVATE
     src/wallpaper/wallpaper_manager.cpp src/wallpaper/wallpaper_manager.h
+    src/wallpaper/wallpaper_blur_provider.cpp src/wallpaper/wallpaper_blur_provider.h
+    src/wallpaper/flying_lyrics_controller.cpp src/wallpaper/flying_lyrics_controller.h
     src/wallpaper/wallpaper_platform.h)
 set(NEKOTUNE_WALLPAPER_BACKEND "disabled")
 if(NEKOTUNE_ENABLE_WALLPAPER AND WIN32)

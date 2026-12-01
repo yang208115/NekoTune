@@ -191,15 +191,19 @@ Item {
         compare(mockManager.lastKey, "style")
         compare(mockManager.settings.style, "lyrics")
         compare(style.currentIndex, 2)
-        compare(style.count, 4)
-        compare(style.model[3], "wallpaper_style_theme")
+        compare(style.count, 5)
+        compare(style.model[3], "wallpaper_style_flying")
+        compare(style.model[4], "wallpaper_style_theme")
+        keyClick(Qt.Key_Down)
+        compare(mockManager.settings.style, "flying")
+        compare(style.currentIndex, 3)
         keyClick(Qt.Key_Down)
         compare(mockManager.settings.style, "theme")
-        compare(style.currentIndex, 3)
+        compare(style.currentIndex, 4)
         verify(style.enabled)
         compare(mockManager.requestedEnabled, false)
         const reopened = createTemporaryObject(panelComponent, testCase, {width: 360})
-        compare(findChild(reopened, "wallpaperStyle").currentIndex, 3)
+        compare(findChild(reopened, "wallpaperStyle").currentIndex, 4)
         mockManager.settings = Object.assign({}, mockManager.settings, {style: "classic"})
         compare(style.currentIndex, 0)
     }
@@ -217,7 +221,7 @@ Item {
         mockTheme.safeMode = true
         compare(hint.text, "wallpaper_theme_safe_mode")
         verify(style.enabled)
-        compare(style.currentIndex, 3)
+        compare(style.currentIndex, 4)
         mockTheme.uiSlots = {wallpaper: {source: "file:///theme/Wallpaper.qml"}}
         compare(hint.text, "wallpaper_theme_safe_mode")
         mockTheme.safeMode = false
@@ -227,7 +231,7 @@ Item {
         verify(hint.visible)
         style.forceActiveFocus()
         keyClick(Qt.Key_Up)
-        compare(mockManager.settings.style, "lyrics")
+        compare(mockManager.settings.style, "flying")
         verify(!hint.visible)
     }
     function test_optionalThemeController() {
@@ -235,7 +239,7 @@ Item {
         const panel = createTemporaryObject(panelComponent, testCase, {width: 360})
         verify(panel)
         verify(!findChild(panel, "wallpaperThemeHint").visible)
-        compare(findChild(panel, "wallpaperStyle").currentIndex, 3)
+        compare(findChild(panel, "wallpaperStyle").currentIndex, 4)
     }
     function test_perOutputThemeStatus_data() {
         return [
@@ -302,7 +306,8 @@ Item {
             waitForRendering(panel)
             const screenshot = testFixtures.screenshotPath("wallpaper-settings-" + language)
             compare(findChild(panel, "wallpaperStatus").text, testTranslator.text("wallpaper_qpa_unavailable", language))
-            compare(findChild(panel, "wallpaperStyle").model[3], language === "zh" ? "跟随当前主题" : "Follow current theme")
+            compare(findChild(panel, "wallpaperStyle").model[3], language === "zh" ? "飞舞歌词" : "Flying lyrics")
+            compare(findChild(panel, "wallpaperStyle").model[4], language === "zh" ? "跟随当前主题" : "Follow current theme")
             compare(findChild(panel, "wallpaperThemeHint").text, testTranslator.text("wallpaper_theme_missing", language))
             compare(findChild(panel, "wallpaperThemeStatus_edid").text,
                 testTranslator.text("wallpaper_theme_error", language) + "\nWallpaper.qml:12: <b>Unexpected token</b>")

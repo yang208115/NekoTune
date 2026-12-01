@@ -1,6 +1,7 @@
 #pragma once
 
 #include "wallpaper/wallpaper_platform.h"
+#include <QColor>
 #include <QElapsedTimer>
 #include <QObject>
 #include <QPointer>
@@ -8,12 +9,16 @@
 #include <QVariantMap>
 #include <QWindow>
 #include <map>
+#include <memory>
 
 class QQmlEngine;
 class QScreen;
 class IpcClient;
 class AppControllers;
 class WallpaperManager;
+class WallpaperBlurCache;
+class WallpaperBlurController;
+class FlyingLyricsController;
 
 // C++ values are converted in the consuming engine. Do not share JavaScript
 // objects or QML var bindings between the host and isolated theme engines.
@@ -30,6 +35,10 @@ class WallpaperContext final : public QObject {
     Q_PROPERTY(bool updating READ updating NOTIFY playbackStateChanged)
     Q_PROPERTY(QVariantMap preferences READ preferences NOTIFY preferencesChanged)
     Q_PROPERTY(QObject *screen READ screen NOTIFY screenChanged)
+    Q_PROPERTY(QString blurredCoverUrl READ blurredCoverUrl NOTIFY blurChanged)
+    Q_PROPERTY(QColor dominantColor READ dominantColor NOTIFY blurChanged)
+    Q_PROPERTY(bool blurReady READ blurReady NOTIFY blurChanged)
+    Q_PROPERTY(QObject *flyingLyrics READ flyingLyrics CONSTANT)
   public:
     WallpaperContext(WallpaperManager *manager, AppControllers *app, IpcClient *client);
     void setWindow(QWindow *window);
@@ -44,6 +53,10 @@ class WallpaperContext final : public QObject {
     bool updating() const;
     QVariantMap preferences() const;
     QObject *screen() const;
+    QString blurredCoverUrl() const;
+    QColor dominantColor() const;
+    bool blurReady() const;
+    QObject *flyingLyrics() const;
   signals:
     void songChanged();
     void lyricsChanged();
@@ -53,11 +66,13 @@ class WallpaperContext final : public QObject {
     void playbackStateChanged();
     void preferencesChanged();
     void screenChanged();
+    void blurChanged();
   private:
     WallpaperManager *m_manager;
     AppControllers *m_app;
     IpcClient *m_client;
     QPointer<QWindow> m_window;
+    FlyingLyricsController *m_flyingLyrics = nullptr;
 };
 
 // Owns presentation only. Never sends player commands or owns playback state.
@@ -75,6 +90,10 @@ class WallpaperManager final : public QObject {
     Q_PROPERTY(bool linuxOverlay READ linuxOverlay CONSTANT)
     Q_PROPERTY(bool transparentOverlaySupported READ transparentOverlaySupported CONSTANT)
     Q_PROPERTY(QVariantMap audioAnalysis READ audioAnalysis CONSTANT)
+    Q_PROPERTY(QObject *blurController READ blurController CONSTANT)
+    Q_PROPERTY(QString blurredCoverUrl READ blurredCoverUrl NOTIFY blurChanged)
+    Q_PROPERTY(QColor dominantColor READ dominantColor NOTIFY blurChanged)
+    Q_PROPERTY(bool blurReady READ blurReady NOTIFY blurChanged)
   public:
     explicit WallpaperManager(QObject *parent = nullptr, std::unique_ptr<WallpaperPlatform> platform = {});
     ~WallpaperManager() override;
@@ -90,6 +109,12 @@ class WallpaperManager final : public QObject {
     bool linuxOverlay() const;
     bool transparentOverlaySupported() const;
     QVariantMap audioAnalysis() const;
+    QObject *blurController() const;
+    QString blurredCoverUrl() const;
+    QColor dominantColor() const;
+    bool blurReady() const;
+    Q_INVOKABLE void requestCoverBlur(const QString &songId, const QString &coverUrl);
+    Q_INVOKABLE void clearCoverBlur();
     Q_INVOKABLE bool setOption(const QString &key, const QVariant &value);
     // Validates every key first and saves them together; one invalid value rejects the whole call.
     Q_INVOKABLE bool setOptions(const QVariantMap &values);
@@ -99,6 +124,7 @@ class WallpaperManager final : public QObject {
     void changed();
     void outputsChanged();
     void dataReadyChanged();
+    void blurChanged();
 
   protected:
     bool eventFilter(QObject *object, QEvent *event) override;
@@ -114,6 +140,8 @@ class WallpaperManager final : public QObject {
     };
     QPointer<QQmlEngine> m_engine;
     std::unique_ptr<WallpaperPlatform> m_platform;
+    std::shared_ptr<WallpaperBlurCache> m_blurCache;
+    WallpaperBlurController *m_blurController = nullptr;
     std::map<QScreen *, Output> m_outputs;
     QVariantMap m_settings;
     QTimer m_health;

@@ -14,7 +14,7 @@ ColumnLayout {
     readonly property string style: preferences.style || "classic"
     readonly property string source: preferences.themeWallpaper || ""
     readonly property var entries: {
-        const list = ["classic", "vinyl", "lyrics"].map(style => ({
+        const list = ["classic", "vinyl", "lyrics", "flying"].map(style => ({
             key: style, style: style, source: "", theme: false, missing: false,
             title: t("wallpaper_style_" + style), detail: t("wallpaper_gallery_builtin")}))
         list.push({key: "follow", style: "theme", source: "", theme: false, missing: false,

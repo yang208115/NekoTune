@@ -99,6 +99,7 @@ Item {
             findChild(panel, "appearanceCategory_wallpaper").clicked()
             verify(!findChild(panel, "themeCategory").visible)
             tryVerify(() => findChild(panel, "wallpaperCard_classic") !== null)
+            verify(findChild(panel, "wallpaperCard_flying") !== null)
             compare(findChild(panel, "wallpaperBadge_classic").text, "wallpaper_gallery_selected")
             verify(findChild(panel, "wallpaperGalleryOff").visible)
             // Only themes that provide a wallpaper are listed.
@@ -107,8 +108,9 @@ Item {
             verify(findChild(panel, "wallpaperCard_builtin/yozakura") === null)
 
             findChild(panel, "wallpaperCard_vinyl").clicked()
+            findChild(panel, "wallpaperCard_flying").clicked()
             findChild(panel, "wallpaperCard_follow").clicked()
-            compare(mockWallpaper.calls, ["style=vinyl", JSON.stringify({style: "theme", themeWallpaper: ""})])
+            compare(mockWallpaper.calls, ["style=vinyl", "style=flying", JSON.stringify({style: "theme", themeWallpaper: ""})])
             compare(findChild(panel, "wallpaperBadge_follow").text, "wallpaper_gallery_selected")
 
             // Theme sources go through the controller and are saved once it reports ready.

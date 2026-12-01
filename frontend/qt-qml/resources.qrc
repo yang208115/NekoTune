@@ -43,6 +43,7 @@
         <file>qml/wallpaper/WallpaperTrackInfo.qml</file>
         <file>qml/wallpaper/VinylWallpaper.qml</file>
         <file>qml/wallpaper/LyricsWallpaper.qml</file>
+        <file>qml/wallpaper/FlyingLyricsWallpaper.qml</file>
         <file>qml/wallpaper/qmldir</file>
         <file>qml/components/LyricsDebugPanel.qml</file>
         <file>qml/components/LyricsPanel.qml</file>

@@ -2,6 +2,8 @@
 #include "controllers/app_controllers.h"
 #include "extensions/extension_view.h"
 #include "i18n.h"
+#include "wallpaper/flying_lyrics_controller.h"
+#include "wallpaper/wallpaper_blur_provider.h"
 #include "wallpaper/wallpaper_manager.h"
 #include <QApplication>
 #include <QDir>
@@ -848,7 +850,7 @@ class WallpaperTest final : public QObject {
     void newStylesFitLandscapeAndPortrait_data() {
         QTest::addColumn<QString>("style");
         QTest::addColumn<QSize>("size");
-        for (const auto &style : {"vinyl", "lyrics"}) {
+        for (const auto &style : {"vinyl", "lyrics", "flying"}) {
             QTest::newRow(qPrintable(QString(style) + "-landscape")) << QString(style) << QSize(800, 600);
             QTest::newRow(qPrintable(QString(style) + "-portrait")) << QString(style) << QSize(720, 1280);
         }
@@ -946,6 +948,290 @@ class WallpaperTest final : public QObject {
         if (native) QTest::qWait(std::clamp(qEnvironmentVariableIntValue("NEKOTUNE_TEST_PREVIEW_MS"), 0, 10000));
         QVERIFY(m_manager->setOption("enabled", false)); QVERIFY(!window());
     }
+    void offlineBlurSizeLimitRevisionIsolationAndFallback() {
+        // 1. Offline blur strictly enforces <= 360px bounds and smooths sharp contrast.
+        QImage large(1600, 900, QImage::Format_ARGB32);
+        large.fill(QColor(24, 96, 220));
+        for (int y = 0; y < large.height(); ++y) {
+            for (int x = large.width() / 2; x < large.width(); ++x)
+                large.setPixelColor(x, y, QColor(240, 80, 140));
+        }
+        const auto landscapeBlur = WallpaperBlurController::blurImageOffline(large);
+        QVERIFY(landscapeBlur.valid);
+        QVERIFY(landscapeBlur.image.width() <= WallpaperBlurController::kMaxBlurDimension);
+        QVERIFY(landscapeBlur.image.height() <= WallpaperBlurController::kMaxBlurDimension);
+        QCOMPARE(landscapeBlur.image.width(), 360);
+        QVERIFY(landscapeBlur.dominantColor.isValid());
+        // Center seam must be blended rather than a sharp binary jump.
+        const QColor leftEdge = landscapeBlur.image.pixelColor(landscapeBlur.image.width() / 2 - 2, 100);
+        const QColor rightEdge = landscapeBlur.image.pixelColor(landscapeBlur.image.width() / 2 + 2, 100);
+        QVERIFY(std::abs(leftEdge.red() - rightEdge.red()) < 90);
+
+        QImage portrait(900, 1600, QImage::Format_ARGB32);
+        portrait.fill(QColor(40, 180, 110));
+        const auto portraitBlur = WallpaperBlurController::blurImageOffline(portrait);
+        QVERIFY(portraitBlur.valid);
+        QVERIFY(portraitBlur.image.width() <= WallpaperBlurController::kMaxBlurDimension);
+        QCOMPARE(portraitBlur.image.height(), 360);
+        QVERIFY(portraitBlur.dominantColor.green() > portraitBlur.dominantColor.red());
+
+        QImage small(120, 90, QImage::Format_ARGB32);
+        small.fill(QColor(210, 140, 40));
+        const auto smallBlur = WallpaperBlurController::blurImageOffline(small);
+        QVERIFY(smallBlur.valid);
+        QCOMPARE(smallBlur.image.size(), QSize(120, 90));
+
+        // 2. Null image fails cleanly.
+        const auto invalidBlur = WallpaperBlurController::blurImageOffline(QImage());
+        QVERIFY(!invalidBlur.valid);
+
+        // 3. Revision & song identity strictly reject stale / late worker completions.
+        auto cache = std::make_shared<WallpaperBlurCache>();
+        WallpaperBlurController controller(nullptr, cache);
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QString coverAPath = temp.filePath("cover-a.png");
+        const QString coverBPath = temp.filePath("cover-b.png");
+        QImage coverA(480, 480, QImage::Format_ARGB32);
+        coverA.fill(QColor(220, 40, 60));
+        QVERIFY(coverA.save(coverAPath));
+        QImage coverB(480, 480, QImage::Format_ARGB32);
+        coverB.fill(QColor(30, 190, 220));
+        QVERIFY(coverB.save(coverBPath));
+
+        controller.requestBlur("song-a", QUrl::fromLocalFile(coverAPath).toString());
+        const quint64 revA = controller.revision();
+        QTRY_VERIFY(controller.ready());
+        const QString urlA = controller.blurredImageUrl();
+        const int countAfterA = controller.computeCount();
+        QVERIFY(urlA.startsWith("image://wallpaper-blur/"));
+        QVERIFY(controller.dominantColor().red() > 150);
+
+        // Re-requesting the exact same song + cover must be a 0-cost no-op.
+        controller.requestBlur("song-a", QUrl::fromLocalFile(coverAPath).toString());
+        QCOMPARE(controller.computeCount(), countAfterA);
+
+        // Switch to song-b and inject a late result for song-a / revA.
+        controller.requestBlur("song-b", QUrl::fromLocalFile(coverBPath).toString());
+        QTRY_VERIFY(controller.ready());
+        const QString urlB = controller.blurredImageUrl();
+        QVERIFY(urlB != urlA);
+        QVERIFY(controller.dominantColor().blue() > 150);
+
+        QVERIFY(!controller.deliverResult(revA, "song-a", QUrl::fromLocalFile(coverAPath).toString(), landscapeBlur));
+        QVERIFY(!controller.deliverResult(controller.revision(), "wrong-song",
+                                          QUrl::fromLocalFile(coverBPath).toString(), landscapeBlur));
+        QCOMPARE(controller.blurredImageUrl(), urlB);
+        QVERIFY(controller.dominantColor().blue() > 150);
+
+        // 4. Empty or unreadable cover URL falls back cleanly without keeping stale blur.
+        controller.requestBlur("song-empty", "");
+        QVERIFY(!controller.ready());
+        QVERIFY(!controller.busy());
+        QVERIFY(controller.blurredImageUrl().isEmpty());
+
+        controller.requestBlur("song-broken", QUrl::fromLocalFile(temp.filePath("missing.png")).toString());
+        QTRY_VERIFY(!controller.busy());
+        QVERIFY(!controller.ready());
+        QVERIFY(controller.blurredImageUrl().isEmpty());
+
+        // 5. Provider serves cached blurred cover and radial gradient particle textures.
+        WallpaperBlurProvider provider(cache);
+        QSize outSize;
+        const QImage served = provider.requestImage(urlB.mid(QString("image://wallpaper-blur/").size()),
+                                                    &outSize, QSize());
+        QVERIFY(!served.isNull());
+        QCOMPARE(outSize, served.size());
+        QVERIFY(served.width() <= WallpaperBlurController::kMaxBlurDimension);
+
+        const QImage particle = provider.requestImage("particle/ff6699", &outSize, QSize());
+        QVERIFY(!particle.isNull());
+        QCOMPARE(particle.size(), QSize(64, 64));
+        QVERIFY(particle.pixelColor(32, 32).alpha() > 200);
+        QCOMPARE(particle.pixelColor(0, 0).alpha(), 0);
+    }
+
+    void softwareBackendUsesOfflineBlurWithoutPerFrameRecompute() {
+        setup();
+        auto message = snapshot();
+        auto data = message.value("data").toObject();
+        auto song = data.value("song").toObject();
+        song["cover_url"] = "qrc:/artwork/default-cover.png";
+        data["song"] = song;
+        message["data"] = data;
+        send(message);
+        QTRY_VERIFY(m_manager->dataReady());
+        QVERIFY(m_manager->setOptions({{"enabled", true}, {"coverBackground", true}, {"blur", true}}));
+        QTRY_COMPARE(m_manager->runningCount(), 1);
+
+        QTRY_VERIFY(m_manager->blurReady());
+        auto *blurLoader = window()->findChild<QObject *>("wallpaperBlur");
+        QVERIFY(blurLoader);
+        QTRY_VERIFY(blurLoader->property("active").toBool());
+        auto *blurredImage = window()->findChild<QQuickItem *>("wallpaperBlurredImage");
+        QVERIFY(blurredImage);
+        QTRY_COMPARE(blurredImage->property("status").toInt(), 1);
+
+        auto *blurCtrl = qobject_cast<WallpaperBlurController *>(m_manager->blurController());
+        QVERIFY(blurCtrl);
+        const int computeCount = blurCtrl->computeCount();
+        QCOMPARE(computeCount, 1);
+
+        // Playback ticks and window resizes must NOT recompute the offline blur.
+        send({{"event", "player.position_changed"}, {"position", 4000}});
+        send({{"event", "player.position_changed"}, {"position", 8000}});
+        window()->resize(640, 480);
+        QTest::qWait(80);
+        QCOMPARE(blurCtrl->computeCount(), computeCount);
+        const auto directory = qEnvironmentVariable("NEKOTUNE_TEST_SCREENSHOT_DIR");
+        if (!directory.isEmpty()) {
+            QVERIFY(QDir().mkpath(directory));
+            QVERIFY(window()->grabWindow().save(directory + "/software-offline-blur.png"));
+        }
+
+        QVERIFY(m_manager->setOption("blur", false));
+        QVERIFY(!blurLoader->property("active").toBool());
+        QVERIFY(!blurLoader->property("item").value<QObject *>());
+    }
+
+    void flyingLyricsStateMachineBilingualCapClearAndZeroFpsSleep() {
+        FlyingLyricsController controller;
+        controller.seedRandom(42);
+        controller.setViewportWidth(1280);
+        controller.setViewportHeight(720);
+        controller.setPreferences({{"updateHz", 30}, {"intensity", 0.5}, {"lyrics", true}, {"nextLine", true}});
+        controller.setActive(true);
+        controller.setUpdating(true);
+        controller.setPlaying(true);
+
+        // 1. Bilingual same-timestamp merging (both interleaved and appended translation blocks).
+        QVariantList rawLines;
+        for (int i = 0; i < 20; ++i) {
+            rawLines.append(QVariantMap{{"time_ms", i * 1000}, {"text", QString("Line %1").arg(i)}});
+        }
+        // Interleaved translation at t=0 and appended translation at t=1000 (+10ms tolerance).
+        rawLines.append(QVariantMap{{"time_ms", 0}, {"text", "第 0 行译文"}});
+        rawLines.append(QVariantMap{{"time_ms", 1010}, {"text", "第 1 行译文"}});
+        // KRC word-only fallback line at t=25000.
+        rawLines.append(QVariantMap{
+            {"time_ms", 25000},
+            {"text", ""},
+            {"words", QVariantList{QVariantMap{{"time_ms", 25000}, {"duration_ms", 300}, {"text", "逐字"}},
+                                   QVariantMap{{"time_ms", 25300}, {"duration_ms", 400}, {"text", "歌词"}}}}});
+
+        controller.setSong({{"resource_key", "track-fly-1"}, {"title", "Flying Song"}});
+        controller.setLyrics({{"track_id", "track-fly-1"},
+                              {"state", "ready"},
+                              {"document", QVariantMap{{"lines", rawLines}}}});
+
+        QCOMPARE(controller.mergedLineCount(), 21);
+        QCOMPARE(controller.mergedLineAt(0).value("text").toString(), QString("Line 0"));
+        QCOMPARE(controller.mergedLineAt(0).value("secondary_text").toString(), QString("第 0 行译文"));
+        QCOMPARE(controller.mergedLineAt(1).value("secondary_text").toString(), QString("第 1 行译文"));
+        QCOMPARE(controller.mergedLineAt(20).value("text").toString(), QString("逐字歌词"));
+
+        // 2. Rapid line switches transition old active lines to drifting and cap total <= 12.
+        for (int i = 0; i < 20; ++i) {
+            controller.setPosition(i * 1000 + 100);
+            controller.stepForTesting(0.05);
+            QVERIFY2(controller.visibleLyricCount() <= FlyingLyricsController::kMaxVisibleLyrics,
+                     qPrintable(QString("Exceeded max visible lyrics: %1").arg(controller.visibleLyricCount())));
+        }
+        QCOMPARE(controller.visibleLyricCount(), FlyingLyricsController::kMaxVisibleLyrics);
+        QVERIFY(controller.driftingCount() >= 1);
+        QCOMPARE(controller.activeIndex(), 19);
+        QCOMPARE(controller.nextLineText(), QString("逐字歌词"));
+        QCOMPARE(controller.particleCount(), FlyingLyricsController::kParticleCount);
+        QVERIFY(controller.timerRunning());
+        QVERIFY(!controller.sleeping());
+        QCOMPARE(controller.updateIntervalMs(), 33);
+
+        // UpdateHz 60 locks interval to 16 ms.
+        controller.setPreferences({{"updateHz", 60}, {"intensity", 0.5}, {"lyrics", true}, {"nextLine", true}});
+        QCOMPARE(controller.updateIntervalMs(), 16);
+
+        // 3. Pause -> drifting lyrics keep animating until faded out -> automatic 0 FPS sleep!
+        controller.setPlaying(false);
+        QVERIFY(controller.timerRunning()); // Still fading drifting lyrics.
+        for (int step = 0; step < 80 && controller.timerRunning(); ++step)
+            controller.stepForTesting(0.1);
+        QCOMPARE(controller.driftingCount(), 0);
+        QCOMPARE(controller.visibleLyricCount(), 1); // Active lyric settled cleanly in center.
+        QVERIFY(!controller.timerRunning());
+        QVERIFY(controller.sleeping());
+
+        // 4. Song change clears all lyrics and isolates late lyrics from previous track.
+        controller.setPlaying(true);
+        controller.setSong({{"resource_key", "track-fly-2"}, {"title", "Next Song"}});
+        QCOMPARE(controller.visibleLyricCount(), 0);
+        QCOMPARE(controller.activeIndex(), -1);
+        // Late lyrics from track-fly-1 must be ignored.
+        controller.setLyrics({{"track_id", "track-fly-1"},
+                              {"state", "ready"},
+                              {"document", QVariantMap{{"lines", rawLines}}}});
+        QCOMPARE(controller.mergedLineCount(), 0);
+        QCOMPARE(controller.visibleLyricCount(), 0);
+
+        // Reduced motion disables drifting and sleeps immediately on pause.
+        controller.setLyrics({{"track_id", "track-fly-2"},
+                              {"state", "ready"},
+                              {"document", QVariantMap{{"lines", rawLines}}}});
+        controller.setPosition(100);
+        controller.setReducedMotion(true);
+        controller.setPosition(1100);
+        QCOMPARE(controller.driftingCount(), 0);
+        controller.setPlaying(false);
+        QVERIFY(!controller.timerRunning());
+        QVERIFY(controller.sleeping());
+    }
+
+    void flyingStyleRuntimeSwitchAndSleepIntegration() {
+        setup();
+        send(snapshot());
+        QTRY_VERIFY(m_manager->dataReady());
+        QVERIFY(m_manager->setOption("style", "flying"));
+        QVERIFY(m_manager->setOption("enabled", true));
+        QTRY_COMPARE(m_manager->runningCount(), 1);
+
+        QPointer<QQuickWindow> first = window();
+        const auto nativeId = first->winId();
+        auto *flyingView = first->findChild<QQuickItem *>("flyingLyricsWallpaper");
+        QVERIFY(flyingView);
+        auto *ctx = first->property("wallpaperData").value<QObject *>();
+        QVERIFY(ctx);
+        auto *ctrl = qobject_cast<FlyingLyricsController *>(ctx->property("flyingLyrics").value<QObject *>());
+        QVERIFY(ctrl);
+        QTRY_VERIFY(ctrl->active());
+        QTRY_COMPARE(ctrl->activeIndex(), 0);
+        QTRY_VERIFY(ctrl->visibleLyricCount() >= 1);
+        QVERIFY(ctrl->timerRunning());
+
+        // Advance lyric line -> previous becomes drifting.
+        send({{"event", "player.position_changed"}, {"position", 7000}});
+        QTRY_COMPARE(ctrl->activeIndex(), 1);
+        QVERIFY(ctrl->driftingCount() >= 1);
+        const auto directory = qEnvironmentVariable("NEKOTUNE_TEST_SCREENSHOT_DIR");
+        if (!directory.isEmpty()) {
+            QVERIFY(m_manager->setOptions({{"coverBackground", true}, {"blur", true}}));
+            auto song = m_controllers->playback->song();
+            song["cover_url"] = "qrc:/artwork/default-cover.png";
+            m_controllers->playback->apply({{"song", QJsonObject::fromVariantMap(song)}});
+            QTRY_VERIFY(m_manager->blurReady());
+            for (int step = 0; step < 8; ++step)
+                ctrl->stepForTesting(0.08);
+            QTest::qWait(60);
+            QVERIFY(QDir().mkpath(directory));
+            QVERIFY(window()->grabWindow().save(directory + "/flying-blurred-settled.png"));
+        }
+
+        // Switching back to classic reuses the same native window and stops the flying timer.
+        QVERIFY(m_manager->setOption("style", "classic"));
+        QTRY_VERIFY(!ctrl->active());
+        QVERIFY(!ctrl->timerRunning());
+        QCOMPARE(window(), first.data());
+        QCOMPARE(window()->winId(), nativeId);
+    }
+
     void nativeWallpaper() {
         if (qEnvironmentVariable("NEKOTUNE_TEST_NATIVE_WALLPAPER") != "1")
             QSKIP("Explicit native desktop acceptance only");
@@ -987,7 +1273,7 @@ class WallpaperTest final : public QObject {
         QVERIFY(m_manager->setOption("coverBackground", false));
         QTRY_VERIFY(!window()->findChild<QObject *>("wallpaperBlur"));
         const auto nativeId = window()->winId();
-        for (const auto &style : {"vinyl", "lyrics", "classic"}) {
+        for (const auto &style : {"vinyl", "lyrics", "flying", "classic"}) {
             QVERIFY(m_manager->setOption("style", style));
             QTest::qWait(350);
             QCOMPARE(window()->winId(), nativeId);

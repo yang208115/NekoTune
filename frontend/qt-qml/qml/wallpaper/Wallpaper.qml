@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Window
 import QtQuick.Layouts
-import QtQuick.Effects
 import "../components"
 
 Window {
@@ -21,11 +20,15 @@ Window {
     readonly property string style: preferences.style || "classic"
     readonly property var playback: app.playback
     readonly property var song: playback.song
-    readonly property bool hasSong: Boolean(song.resource_key || song.song_hash)
+    readonly property string songIdentity: String(song.resource_key || song.song_hash || "")
+    readonly property string coverUrl: String(song.cover_url || "")
+    readonly property bool hasSong: songIdentity !== ""
     readonly property bool connected: transport.connected && manager.dataReady
     readonly property bool updating: visible && outputRunning && connected && hasSong
     readonly property bool playing: updating && playback.state === "playing"
     readonly property bool transparentOverlay: manager.transparentOverlaySupported && preferences.transparent
+    readonly property string blurredCoverUrl: manager ? String(manager.blurredCoverUrl || "") : ""
+    readonly property bool blurNeeded: visible && hasSong && ((preferences.coverBackground && preferences.blur) || style === "flying")
     // An explicit source wins; an empty value follows the current layout, then appearance.
     readonly property string themeSource: preferences.themeWallpaper || ""
     readonly property var themeDescriptor: !app.theme ? ({})
@@ -37,6 +40,20 @@ Window {
         : themeContent.error !== "" ? "error"
         : themeContent.ready ? "active" : "loading"
     readonly property string themeError: style === "theme" ? themeContent.error : ""
+    function syncOfflineBlur() {
+        if (!manager)
+            return
+        if (!hasSong) {
+            manager.clearCoverBlur()
+            return
+        }
+        if (blurNeeded)
+            manager.requestCoverBlur(songIdentity, coverUrl)
+    }
+    onBlurNeededChanged: syncOfflineBlur()
+    onSongIdentityChanged: syncOfflineBlur()
+    onCoverUrlChanged: syncOfflineBlur()
+    Component.onCompleted: syncOfflineBlur()
     function t(key) { return translator.text(key, translator.language) }
     function timeLabel(milliseconds) {
         const seconds = Math.floor(Math.max(0, milliseconds) / 1000)
@@ -56,7 +73,7 @@ Window {
                     id: cover
                     objectName: "wallpaperBackgroundImage"
                     anchors.fill: parent
-                    source: window.song.cover_url || ""
+                    source: window.coverUrl
                     decodeScale: window.screen.devicePixelRatio
                     asynchronous: true
                     cache: false
@@ -67,18 +84,21 @@ Window {
                     id: blur
                     objectName: "wallpaperBlur"
                     anchors.fill: parent
-                    active: window.preferences.blur && cover.status === Image.Ready && GraphicsInfo.api !== GraphicsInfo.Software
-                    // The source is static artwork. Progress and decorative transforms
-                    // are outside this subtree and never invalidate the blur source.
-                    sourceComponent: MultiEffect {
-                        source: cover
-                        blurEnabled: true; blur: 0.75; blurMax: 48
-                        autoPaddingEnabled: false
+                    // Offline CPU-blurred artwork works uniformly on both Software and GPU backends.
+                    active: window.preferences.blur && window.blurredCoverUrl !== ""
+                    sourceComponent: Image {
+                        objectName: "wallpaperBlurredImage"
+                        anchors.fill: parent
+                        source: window.blurredCoverUrl
+                        asynchronous: false
+                        cache: false
+                        smooth: true
+                        fillMode: Image.PreserveAspectCrop
                     }
                 }
                 Rectangle {
                     anchors.fill: parent
-                    visible: cover.status === Image.Ready
+                    visible: cover.status === Image.Ready || blur.active
                     color: Theme.bgCanvas; opacity: 0.72
                 }
             }
@@ -88,7 +108,10 @@ Window {
             objectName: "wallpaperStyleLoader"
             anchors.fill: parent
             active: window.style !== "theme" || !themeContent.ready
-            sourceComponent: window.style === "vinyl" ? vinylStyle : window.style === "lyrics" ? lyricsStyle : classicStyle
+            sourceComponent: window.style === "vinyl" ? vinylStyle
+                : window.style === "lyrics" ? lyricsStyle
+                : window.style === "flying" ? flyingStyle
+                : classicStyle
         }
         ThemeSlot {
             id: themeContent
@@ -105,6 +128,7 @@ Window {
         }
         Component { id: vinylStyle; VinylWallpaper { wallpaper: window } }
         Component { id: lyricsStyle; LyricsWallpaper { wallpaper: window } }
+        Component { id: flyingStyle; FlyingLyricsWallpaper { wallpaper: window } }
         Component {
             id: classicStyle
             Item {

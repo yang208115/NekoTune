@@ -12,7 +12,7 @@ Rectangle {
     property string pendingWallpaperId: ""
     readonly property var preferences: manager ? manager.settings : ({})
     readonly property var outputs: manager ? manager.outputs : []
-    readonly property var styles: ["classic", "vinyl", "lyrics", "theme"]
+    readonly property var styles: ["classic", "vinyl", "lyrics", "flying", "theme"]
     readonly property string themeSource: preferences.themeWallpaper || ""
     readonly property string themeHint: preferences.style !== "theme" || !themeController ? ""
         : themeController.safeMode ? "safe-mode"
