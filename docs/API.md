@@ -203,6 +203,19 @@ Linux MPRIS 的 `Rate` 为只读实际速度，变化发送 `PropertiesChanged`�
 {"audio_settings":{"backend":"ffmpeg","active_backend":"ffmpeg","restart_required":false,"crossfade_seconds":0,"gapless_supported":true,"crossfade_supported":true,"equalizer_supported":true,"sample_rate":48000,"frequencies":[31,62,125,250,500,1000,2000,4000,8000,16000],"available_bands":[true,true,true,true,true,true,true,true,true,true],"equalizer":{"enabled":false,"auto_headroom":true,"preamp_db":0,"gains":[0,0,0,0,0,0,0,0,0,0]}}}
 ```
 
+专业 EQ 通过 `player.set_equalizer` 的 `mode` 选择，取值为 `basic` 或 `parametric`。首次选择专业模式时，用当前输出采样率下的一倍频程等效 Q 和基础设置初始化专业参数。旧客户端仍可更新 `gains` 或 `preset` 来选择基础模式，两套设置分别保留。全局 `enabled` 适用于当前模式。
+
+```json
+{"mode":"parametric","parametric":{"preamp_db":-3,"auto_headroom":false,"bands":[{"type":"peaking","frequency_hz":1450.5,"q":1.1,"gain_db":2.5,"enabled":true}]}}
+```
+
+`parametric` 传入完整参数集，最多 24 段。类型为 `peaking`、`low_shelf`、`high_shelf`、`low_pass`、`high_pass`、`notch`。频率范围 20–20000 Hz，实际滤波器中心受输出奈奎斯特上限约束。Q 范围 0.05–30，增益范围 −12～+12 dB。低通、高通和陷波仅使用频率与 Q。
+
+- `player.preview_equalizer` 接收 `{ "parametric": {...} }`，只在已启用专业模式的后端临时预听。约 600 ms 未续期即恢复已保存设置，最终值由 `player.set_equalizer` 提交。
+- `player.import_equalizer_preset` 接收 `name` 和 APO `text`，成功后保存并载入专业模式。同名自动添加编号。返回 `data.audio_settings` 和 `data.import`，后者包含 `name`、`bands`、`preamp`、`skipped`、`unsupported` 与最多 12 项带行号的 `warnings`。没有可导入内容时保留当前设置，`name` 为空。
+- `player.export_equalizer_preset` 返回 `data.text`，内容为当前模式的前级增益和滤波器。自动余量是播放器设置。
+- `player.load_equalizer_preset` 与 `player.remove_equalizer_preset` 接收已保存的 `name`。已保存的预设通过 `audio_settings.eq_presets` 返回，最多 8 套。
+
 实际能力来自运行中的后端，可能因受控回退而不同于保存的偏好；输出采样率为 0 时各频段暂不可用。FFmpeg 当前仅支持原速，`playback_rate_supported` 为 false，不改写已存储的倍速值。手动切歌不使用 Crossfade；预加载不发布 `player.track_changed`，边界到达才提交选择、更新播放次数和歌词。
 
 `audio_settings` 还包含以下响度字段，设置、歌曲切换、后端回退和分析进度均通过 `player.audio_settings_changed` 同步：

@@ -15,7 +15,7 @@ add_library(nekotune_domain STATIC
     domain/playback/shuffle_strategy.cpp
 )
 target_include_directories(nekotune_domain PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(nekotune_domain PUBLIC nekotune_sdk Qt6::Core ZLIB::ZLIB)
+target_link_libraries(nekotune_domain PUBLIC nekotune_audio_engine nekotune_sdk Qt6::Core ZLIB::ZLIB)
 
 add_library(nekotune_storage STATIC
     storage/resource_repository.cpp
@@ -144,6 +144,7 @@ add_library(nekotune_ipc STATIC
     ipc/serialization/serialization.cpp
     ipc/serialization/audio_serialization.cpp
 )
+target_include_directories(nekotune_ipc PRIVATE "${PROJECT_SOURCE_DIR}/shared")
 target_link_libraries(nekotune_ipc PUBLIC nekotune_application nekotune_paths Qt6::Network)
 
 add_library(nekotune_core STATIC

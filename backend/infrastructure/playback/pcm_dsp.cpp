@@ -4,7 +4,6 @@
 #include <cmath>
 
 namespace nekotune {
-static_assert(audio::EqualizerFrequencies == EqualizerFrequencies);
 
 void PcmGainEnvelope::setGain(double db, int sampleRate, bool immediate) {
     const double value = std::pow(10.0, std::clamp(db, -120.0, 60.0) / 20);
@@ -62,6 +61,11 @@ void PcmDsp::setSettings(const EqualizerSettings &settings) {
     rack.autoHeadroom = settings.autoHeadroom;
     rack.preampDb = settings.preampDb;
     rack.gainsDb = settings.gains;
+    if (settings.parametricMode && settings.parametric) {
+        rack.parametricBands = settings.parametric->preset.bands;
+        rack.preampDb = settings.parametric->preset.preampDb;
+        rack.autoHeadroom = settings.parametric->autoHeadroom;
+    }
     // Output protection remains engaged independently of the EQ switch.
     rack.limiterEnabled = true;
     if (!d->chain.publish(rack))

@@ -102,9 +102,12 @@ class TransitionAudio : public TestAudioBackend {
     QString name = "ffmpeg";
     qint64 clock = 0;
     bool preloading = false;
+    EqualizerSettings currentEq;
     TransitionAudio() { rateSupported = false; }
     QString backendName() const override { return name; }
     BackendCapabilities backendCapabilities() const override { return {true, true, true}; }
+    void setEqualizer(const EqualizerSettings &settings) override { currentEq = settings; }
+    int outputSampleRate() const override { return 48000; }
     void setSource(const QUrl &value) override {
         url = value;
         ++loads;
@@ -686,6 +689,74 @@ class AudioPipelineTest : public QObject {
         QVERIFY(!player.playing());
         QVERIFY(player.play());
         QVERIFY(audio.preloading);
+    }
+    void parametricMigrationPreviewsAndApoPresets() {
+        const auto original = parseAudioSettings({{"equalizer", QJsonObject{
+            {"enabled", true}, {"auto_headroom", true}, {"preamp_db", -2.5},
+            {"gains", QJsonArray{1, 2, 3, 4, 0, -1, -2, -3, 2, 0}}}}});
+        QVERIFY(original);
+        const auto &legacy = original.value();
+        QVERIFY(!audioSettingsJson(legacy).value("equalizer").toObject().contains("mode"));
+        QTemporaryDir dir;
+        StoreFixture store(dir.filePath("eq.sqlite3"));
+        TransitionAudio playback;
+        QueueService queue(store.queueRepo, store.songRepo, store.db);
+        PlayerEngine player(playback, queue);
+        AudioSettings saved;
+        int saves = 0;
+        bool allowSave = true;
+        AudioSettingsService service(playback, player, legacy, [&](const AudioSettings &settings) {
+            if (!allowSave) return false;
+            ++saves;
+            saved = settings;
+            return true;
+        });
+
+        auto promoted = legacy;
+        promoted.equalizer.parametricMode = true;
+        QVERIFY(service.update(promoted));
+        const auto migrated = service.settings();
+        QVERIFY(migrated.equalizer.parametric);
+        QCOMPARE(migrated.equalizer.parametric->preset.bands.size(), size_t(10));
+        QCOMPARE(migrated.equalizer.parametric->preset.bands[3].filter.gainDb, 4.);
+        QCOMPARE(migrated.equalizer.parametric->preset.preampDb, -2.5);
+        QVERIFY(migrated.equalizer.parametric->autoHeadroom);
+        QCOMPARE(saves, 1);
+
+        auto audition = migrated;
+        audition.equalizer.parametric->preset.bands[0].filter.frequencyHz = 67.25;
+        QVERIFY(service.previewEqualizer(audition.equalizer));
+        QVERIFY(playback.currentEq == audition.equalizer);
+        QVERIFY(service.settings() == migrated);
+        QCOMPARE(saves, 1);
+        QTRY_VERIFY_WITH_TIMEOUT(playback.currentEq == migrated.equalizer, 1500);
+        QVERIFY(service.previewEqualizer(audition.equalizer));
+        allowSave = false;
+        QVERIFY(!service.update(audition));
+        QVERIFY(playback.currentEq == migrated.equalizer);
+        QVERIFY(service.settings() == migrated);
+        allowSave = true;
+
+        const auto first = service.importEqPreset("Headphones", "Preamp: -3 dB\nFilter 1: ON PK Fc 100 Hz Gain 4 dB Q 1\nInclude: x.txt");
+        QVERIFY(first);
+        QCOMPARE(first.value().report.unsupported, size_t(1));
+        const auto second = service.importEqPreset("headphones", "Preamp: -4 dB\nFilter: OFF HPQ Fc 25 Hz Q 0.7");
+        QVERIFY(second);
+        QCOMPARE(second.value().name, QString("headphones (2)"));
+        QCOMPARE(service.settings().eqPresets[0].preset.preampDb, -3.);
+        QVERIFY(!service.settings().equalizer.parametric->autoHeadroom);
+        const auto roundTrip = parseAudioSettings(audioSettingsJson(saved));
+        QVERIFY(roundTrip && roundTrip.value() == saved);
+        const auto exported = audio::parseApoPreset(service.exportEqPreset().toStdString());
+        QVERIFY(exported.preset == saved.equalizer.parametric->preset);
+        QVERIFY(service.loadEqPreset("Headphones"));
+        QVERIFY(service.removeEqPreset("headphones (2)"));
+        const auto basic = parseAudioSettings({{"equalizer", QJsonObject{{"mode", "basic"}}}}, service.settings());
+        QVERIFY(basic);
+        QVERIFY(service.update(basic.value()));
+        QVERIFY(playback.currentEq.gains == legacy.equalizer.gains);
+        QCOMPARE(playback.currentEq.preampDb, legacy.equalizer.preampDb);
+        QVERIFY(playback.currentEq.parametric);
     }
     void settingsPersistenceFailureAndRestartPreference() {
         QTemporaryDir dir;

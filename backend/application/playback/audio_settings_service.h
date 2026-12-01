@@ -1,5 +1,6 @@
 #pragma once
 #include "application/playback/player_engine.h"
+#include <QTimer>
 namespace nekotune {
 class AudioSettingsService final : public QObject {
     Q_OBJECT
@@ -11,7 +12,16 @@ class AudioSettingsService final : public QObject {
     BackendCapabilities capabilities() const { return m_backend.backendCapabilities(); }
     bool restartRequired() const { return m_settings.backend != m_startupPreference; }
     int sampleRate() const { return m_backend.outputSampleRate(); }
-    Result<void> update(const AudioSettings &settings);
+    Result<void> update(AudioSettings settings);
+    Result<void> previewEqualizer(const EqualizerSettings &equalizer);
+    struct EqImportResult {
+        QString name;
+        audio::ApoImport report;
+    };
+    Result<EqImportResult> importEqPreset(QString name, const QString &text);
+    Result<void> loadEqPreset(const QString &name);
+    Result<void> removeEqPreset(const QString &name);
+    QString exportEqPreset() const;
     ReplayGainStatus replayGainStatus() const {
         return resolveReplayGain(m_settings.replayGain, m_backend.replayGainData(), capabilities().replayGain);
     }
@@ -34,6 +44,9 @@ class AudioSettingsService final : public QObject {
     AudioSettings m_settings;
     QString m_startupPreference;
     Saver m_save;
+    QTimer m_eqPreviewTimer;
+    std::optional<EqualizerSettings> m_eqPreview;
+    void clearEqPreview();
     AnalysisStarter m_startAnalysis;
     std::function<void()> m_cancelAnalysis;
     LoudnessAnalysisStatus m_analysis;

@@ -5,6 +5,8 @@ Rectangle {
     id: scene
     width: 900; height: 1500
     color: "#0E0D14"
+    readonly property var fixtures: testFixtures
+    readonly property var translator: i18n
     QtObject {
         id: audio
         property var audioSettings: ({})
@@ -15,7 +17,36 @@ Rectangle {
         property int analysisStarts: 0
         property int analysisCancels: 0
         function setAudioBackend(backend) { requestedBackend = backend }
-        function setEqualizer(settings) { requestedEq = settings }
+        property var previews: []
+        property var commits: []
+        property var importRequest: ({})
+        property bool rejectEdit: false
+        signal equalizerEditFinished(int revision, string error)
+        signal equalizerImportFinished(var report, string error)
+        signal equalizerExportFinished(string text, string error)
+        function setEqualizer(settings) {
+            requestedEq = settings
+            if (settings.mode)
+                audioSettings = Object.assign({}, audioSettings,
+                    {equalizer: Object.assign({}, audioSettings.equalizer, {mode: settings.mode})})
+        }
+        function equalizerResponse(parameters, rate) {
+            return scene.fixtures.equalizerResponse(parameters, rate)
+        }
+        function previewParametricEqualizer(parameters) { previews = previews.concat([parameters]) }
+        function editParametricEqualizer(revision, parameters) {
+            commits = commits.concat([parameters])
+            if (!rejectEdit)
+                audioSettings = Object.assign({}, audioSettings,
+                    {equalizer: Object.assign({}, audioSettings.equalizer, {parametric: parameters})})
+            equalizerEditFinished(revision, rejectEdit ? "Unable to save test settings" : "")
+        }
+        function importEqualizerPreset(name, text) {
+            importRequest = {name: name, text: text}
+            equalizerImportFinished({name: name + " (2)", bands: 1, preamp: true, skipped: 1, unsupported: 1,
+                                     warnings: [{line: 2, reason: "unsupported"}]}, "")
+        }
+        function exportEqualizerPreset() { equalizerExportFinished("Preamp: -2 dB\n", "") }
         function setCrossfade(seconds) { requestedFade = seconds }
         function setReplayGain(settings) { requestedReplay = settings }
         function analyzeLoudness() { ++analysisStarts }
@@ -24,7 +55,7 @@ Rectangle {
     Components.AudioEngineSettings {
         id: panel
         x: 20; y: 12; width: scene.width - 40; height: implicitHeight
-        controller: audio; translator: i18n
+        controller: audio; translator: scene.translator
     }
     TestCase {
         name: "AudioEngine"
@@ -39,6 +70,10 @@ Rectangle {
                 equalizer: {enabled: true, auto_headroom: true, preamp_db: 0, gains: [0,0,0,0,0,0,0,0,0,0]}}
             audio.requestedBackend = ""; audio.requestedEq = ({}); audio.requestedFade = -1
             audio.requestedReplay = ({}); audio.analysisStarts = 0; audio.analysisCancels = 0
+            audio.previews = []; audio.commits = []; audio.importRequest = ({}); audio.rejectEdit = false
+            const editor = findChild(panel, "parametricEqEditor")
+            editor.undoStacks = [[], []]; editor.redoStacks = [[], []]; editor.slots = [null, null]
+            editor.activeSlot = 0; editor.selectedBand = 0; editor.errorText = ""
             waitForRendering(panel)
         }
         function test_bandCommandsAndUnavailableFrequency() {
@@ -74,7 +109,7 @@ Rectangle {
             }
             scene.width = 900
             waitForRendering(panel)
-            const screenshot = testFixtures.screenshotPath("audio-engine")
+            const screenshot = scene.fixtures.screenshotPath("audio-engine")
             if (screenshot) grabImage(scene).save(screenshot)
         }
         function test_fallbackDisablesDspAndKeepsSettings() {
@@ -86,9 +121,115 @@ Rectangle {
             verify(!findChild(panel, "audioCrossfadeSlider").enabled)
             verify(!findChild(panel, "audioReplayGainMode").enabled)
             verify(!findChild(panel, "audioReplayGainPreamp").enabled)
-            verify(findChild(panel, "audioReplayGainStatus").text.indexOf(i18n.text("audio_replay_source_unavailable", i18n.language)) >= 0)
+            verify(findChild(panel, "audioReplayGainStatus").text.indexOf(scene.translator.text("audio_replay_source_unavailable", scene.translator.language)) >= 0)
             compare(audio.audioSettings.replay_gain.mode, "album")
             compare(audio.audioSettings.equalizer.gains.length, 10)
+        }
+        function openProfessional() {
+            audio.audioSettings = Object.assign({}, audio.audioSettings,
+                {sample_rate: 48000, equalizer: Object.assign({}, audio.audioSettings.equalizer,
+                 {parametric: {preamp_db: 0, auto_headroom: false, bands:
+                    [{type: "peaking", frequency_hz: 1000, gain_db: 4, q: 1, enabled: true}]}})})
+            mouseClick(findChild(panel, "audioEqProfessional"))
+            compare(audio.requestedEq.mode, "parametric")
+            const editor = findChild(panel, "parametricEqEditor")
+            const plot = findChild(editor, "parametricEqPlot")
+            tryVerify(() => editor.visible && editor.curve.length > 100 &&
+                      Math.abs(plot.width - (panel.width - 36)) < 1 && plot.height > 150)
+            return editor
+        }
+        function test_parametricDragThrottleAndUndoRedo() {
+            const editor = openProfessional()
+            const plot = findChild(editor, "parametricEqPlot")
+            const x = Math.round(plot.xAt(1000)), y = Math.round(plot.yAt(4))
+            mousePress(plot, x, y)
+            mouseMove(plot, x + 35, y - 12)
+            mouseMove(plot, x + 42, y - 23)
+            tryVerify(() => audio.previews.length >= 1)
+            verify(audio.previews.length <= 3)
+            compare(audio.commits.length, 0)
+            mouseMove(plot, x + 52, y - 26)
+            const latest = editor.working.bands[0]
+            mouseRelease(plot, x + 52, y - 26)
+            compare(audio.commits.length, 1)
+            compare(audio.commits[0].bands[0].frequency_hz, latest.frequency_hz)
+            compare(audio.commits[0].bands[0].gain_db, latest.gain_db)
+            verify(latest.frequency_hz > 1000 && latest.gain_db > 4,
+                   JSON.stringify({band: latest, plot: [plot.width, plot.height], press: [x, y]}))
+            const undo = findChild(editor, "parametricEqUndo")
+            const redo = findChild(editor, "parametricEqRedo")
+            verify(undo.enabled)
+            mouseClick(undo)
+            compare(editor.working.bands[0].frequency_hz, 1000)
+            verify(!undo.enabled && redo.enabled)
+            mouseClick(redo)
+            compare(editor.working.bands[0].frequency_hz, latest.frequency_hz)
+            const screenshot = scene.fixtures.screenshotPath("parametric-eq")
+            if (screenshot) grabImage(scene).save(screenshot)
+        }
+        function test_parametricLayoutAcrossLocales() {
+            const editor = openProfessional()
+            const startLanguage = scene.translator.language
+            for (const [locale, width] of [["en", 640], ["zh", 900]]) {
+                scene.translator.language = locale
+                scene.width = width
+                waitForRendering(panel)
+                for (const name of ["parametricEqPlot", "parametricEqFrequency", "parametricEqType", "parametricEqBandEnabled"]) {
+                    const control = findChild(editor, name)
+                    const position = control.mapToItem(editor, 0, 0)
+                    verify(position.x >= 0 && position.x + control.width <= editor.width + 1)
+                }
+                const screenshot = scene.fixtures.screenshotPath("parametric-eq-" + locale)
+                if (screenshot) grabImage(scene).save(screenshot)
+            }
+            scene.translator.language = startLanguage
+            scene.width = 900
+        }
+        function test_parametricNumbersABAndFailedCommit() {
+            const editor = openProfessional()
+            mouseClick(findChild(editor, "parametricEqB"))
+            compare(editor.activeSlot, 1)
+            const field = findChild(editor, "parametricEqFrequency")
+            field.forceActiveFocus()
+            field.text = "1032.75"
+            keyClick(Qt.Key_Return)
+            tryVerify(() => editor.working.bands[0].frequency_hz === 1032.75)
+            mouseClick(findChild(editor, "parametricEqA"))
+            compare(editor.working.bands[0].frequency_hz, 1000)
+            mouseClick(findChild(editor, "parametricEqB"))
+            compare(editor.working.bands[0].frequency_hz, 1032.75)
+            const enabled = findChild(editor, "parametricEqBandEnabled")
+            audio.rejectEdit = true
+            mouseClick(enabled)
+            verify(editor.working.bands[0].enabled)
+            verify(editor.errorText.includes("Unable to save"))
+            audio.rejectEdit = false
+            mouseClick(enabled)
+            verify(!editor.working.bands[0].enabled)
+        }
+        function test_parametricImportExportAndBasicSwitch() {
+            const editor = openProfessional()
+            mouseClick(findChild(editor, "parametricEqImport"))
+            const dialog = editor.transfer
+            tryVerify(() => dialog.visible)
+            const name = findChild(dialog.contentItem, "parametricEqPresetName")
+            const text = findChild(dialog.contentItem, "parametricEqPresetText")
+            name.text = "<b>Headphones</b>"
+            text.text = "Filter: ON PK Fc 1000 Hz Gain 3 dB Q 1"
+            mouseClick(findChild(dialog.contentItem, "parametricEqImportSubmit"))
+            compare(audio.importRequest.name, name.text)
+            const report = findChild(dialog.contentItem, "parametricEqImportReport")
+            verify(report.text.includes("<b>Headphones</b> (2)"))
+            compare(report.textFormat, Text.PlainText)
+            mouseClick(findChild(dialog.contentItem, "parametricEqTransferClose"))
+            mouseClick(findChild(editor, "parametricEqExport"))
+            tryCompare(text, "text", "Preamp: -2 dB\n")
+            verify(text.readOnly)
+            mouseClick(findChild(dialog.contentItem, "parametricEqTransferClose"))
+            mouseClick(findChild(panel, "audioEqBasic"))
+            compare(audio.requestedEq.mode, "basic")
+            verify(findChild(panel, "audioEqualizerBand0").visible)
+            verify(!editor.visible)
         }
         function test_replayGainAndAnalysisCommands() {
             const choice = findChild(panel, "audioReplayGainMode")
@@ -103,7 +244,7 @@ Rectangle {
             settings.replay_gain_status = {gain_db: 0, source: "missing", peak_limited: false}
             settings.loudness_analysis = {running: true, completed: 1, total: 3, cancelling: false}
             audio.audioSettings = settings
-            verify(findChild(panel, "audioReplayGainStatus").text.indexOf(i18n.text("audio_replay_source_missing", i18n.language)) >= 0)
+            verify(findChild(panel, "audioReplayGainStatus").text.indexOf(scene.translator.text("audio_replay_source_missing", scene.translator.language)) >= 0)
             verify(!findChild(panel, "audioAnalyzeLoudness").enabled)
             mouseClick(findChild(panel, "audioCancelLoudness"))
             compare(audio.analysisCancels, 1)

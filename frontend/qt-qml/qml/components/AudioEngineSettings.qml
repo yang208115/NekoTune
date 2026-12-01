@@ -8,6 +8,11 @@ Rectangle {
     required property var translator
     readonly property var settings: controller ? (controller.audioSettings || {}) : ({})
     readonly property var eq: settings.equalizer || ({})
+    readonly property bool professional: eq.mode === "parametric"
+    function chooseEqMode(mode) {
+        gainTimer.stop(); preampTimer.stop(); pendingGains = null
+        controller.setEqualizer({mode: mode})
+    }
     readonly property var replayGain: settings.replay_gain || ({})
     readonly property var replayStatus: settings.replay_gain_status || ({})
     readonly property var analysis: settings.loudness_analysis || ({})
@@ -167,8 +172,35 @@ Rectangle {
             onClicked: if (root.controller) root.controller.setEqualizer({enabled: checked})
             palette.windowText: Theme.textPrimary; Accessible.name: text
         }
+        RowLayout {
+            Layout.fillWidth: true
+            enabled: Boolean(root.settings.equalizer_supported) && !parametricEditor.pending && !parametricEditor.dragStart
+            TextButton {
+                objectName: "audioEqBasic"
+                text: root.t("audio_eq_basic"); subtle: root.professional
+                onClicked: if (root.professional) root.chooseEqMode("basic")
+            }
+            TextButton {
+                objectName: "audioEqProfessional"
+                text: root.t("audio_eq_professional"); subtle: !root.professional
+                onClicked: if (!root.professional) root.chooseEqMode("parametric")
+            }
+        }
+        ParametricEqEditor {
+            id: parametricEditor
+            objectName: "parametricEqEditor"
+            Layout.fillWidth: true
+            visible: root.professional
+            enabled: Boolean(root.settings.equalizer_supported)
+            controller: root.controller
+            translator: root.translator
+            parameters: root.eq.parametric
+            presets: root.settings.eq_presets || []
+            sampleRate: root.settings.sample_rate || 0
+        }
         ColumnLayout {
             Layout.fillWidth: true
+            visible: !root.professional
             enabled: Boolean(root.settings.equalizer_supported) && Boolean(root.eq.enabled)
             RowLayout {
                 Layout.fillWidth: true

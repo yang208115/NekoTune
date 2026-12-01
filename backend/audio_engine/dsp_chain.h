@@ -1,9 +1,12 @@
 #pragma once
 
+#include "audio_engine/equalizer.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 
 namespace nekotune::audio {
@@ -23,12 +26,11 @@ class IDspModule {
     virtual std::size_t latencyFrames() const noexcept = 0;
 };
 
-inline constexpr std::array<int, 10> EqualizerFrequencies{31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000};
 inline constexpr std::size_t MaxEffects = 8;
 inline constexpr std::uint32_t EqualizerEffect = 1;
 
 struct RackSettings {
-    // Slot 0 is the ten-band EQ. Additional slots follow registration order.
+    // Slot 0 is the EQ. Additional slots follow registration order.
     std::array<unsigned, MaxEffects> order{0, 1, 2, 3, 4, 5, 6, 7};
     std::uint32_t enabledEffects = 0;
     bool limiterEnabled = false;
@@ -36,6 +38,8 @@ struct RackSettings {
     bool autoHeadroom = true;
     double preampDb = 0;
     std::array<double, EqualizerFrequencies.size()> gainsDb{};
+    // An engaged span selects the parametric bank, even when empty.
+    std::optional<std::span<const EqBand>> parametricBands;
 };
 
 class DspChain final : public IDspModule {
@@ -62,6 +66,8 @@ class DspChain final : public IDspModule {
 
     // Most recent block's peak, read from any thread. Metering leaves PCM intact.
     float peakLevel() const noexcept;
+    // Cumulative coefficient designs on the render thread, useful for profiling.
+    std::uint64_t eqCoefficientDesigns() const noexcept;
 
   private:
     struct Impl;

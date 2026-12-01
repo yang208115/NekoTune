@@ -1,3 +1,4 @@
+#include "audio_engine/apo_preset.h"
 #include "audio_engine/dsp_chain.h"
 #include "audio_engine/ebu_r128.h"
 
@@ -13,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 using namespace nekotune::audio;
@@ -87,6 +89,153 @@ void equalizerKeepsPreampAndAutomaticHeadroom() {
     render(chain, pcm, 2);
     const double manual = 20 * std::log10(rms(std::span(pcm).subspan(2000)) / reference);
     check(std::abs(manual - 6) < .02, "disabling headroom retains the complete EQ gain");
+}
+
+void parametricFilterDirections() {
+    for (const auto &[type, atLow, atCenter, atHigh] : std::array{
+             std::tuple{EqType::Peaking, 0., 6., 0.},
+             std::tuple{EqType::LowShelf, 6., 3., 0.},
+             std::tuple{EqType::HighShelf, 0., 3., 6.},
+             std::tuple{EqType::LowPass, 0., -3., -41.},
+             std::tuple{EqType::HighPass, -40., -3., 0.},
+             std::tuple{EqType::Notch, 0., -180., 0.}}) {
+        EqFilter filter{type, 1000, std::numbers::sqrt2 / 2, 6};
+        const auto coefficients = designBiquad(filter, Rate);
+        check(std::abs(biquadGainDb(coefficients, 100, Rate) - atLow) < 1,
+              "filter bass response matches its type");
+        check(std::abs(biquadGainDb(coefficients, 1000, Rate) - atCenter) < .1,
+              "filter center response matches its type");
+        check(std::abs(biquadGainDb(coefficients, 10000, Rate) - atHigh) < 2,
+              "filter treble response matches its type");
+    }
+}
+
+void smoothParametricSweepsAndSteadyCoefficientBudget() {
+    DspChain chain;
+    chain.prepare(Rate, Block, 2);
+    std::array bands{EqBand{{EqType::Peaking, 300, 1, 5}, true}};
+    RackSettings settings;
+    settings.enabledEffects = EqualizerEffect;
+    settings.autoHeadroom = false;
+    settings.parametricBands = bands;
+    check(chain.publish(settings), "publish a parametric EQ");
+    auto pcm = stereoTone(Rate / 10, 1000, .1);
+    render(chain, pcm, 2);
+    const auto steady = chain.eqCoefficientDesigns();
+    check(steady == 1, "steady EQ designs each enabled section once");
+    for (int repeat = 0; repeat < 8; ++repeat) {
+        check(chain.publish(settings), "republish identical parameters");
+        render(chain, pcm, 2);
+    }
+    check(chain.eqCoefficientDesigns() == steady, "steady EQ performs zero coefficient recomputation");
+
+    bands[0].filter.gainDb = -10;
+    bands[0].filter.frequencyHz = 3200;
+    check(chain.publish(settings), "publish a gain and frequency ramp");
+    pcm = stereoTone(Rate / 50, 1000, .1);
+    render(chain, pcm, 2);
+    const auto ramp = chain.eqCoefficientDesigns() - steady;
+    check(ramp > 1 && ramp <= (Rate / 50 + 31) / 32, "coefficients are designed at most once per 32 frames");
+
+    for (int i = 0; i < 950; ++i) {
+        auto &band = bands[0];
+        band.filter.frequencyHz = 20 * std::pow(1000., (i % 131) / 130.);
+        band.filter.gainDb = (i % 25) - 12;
+        band.filter.q = .2 + (i % 29) / 2.;
+        band.filter.type = EqType((i / 127) % 6);
+        band.enabled = (i % 79) != 0;
+        check(chain.publish(settings), "publish a fast sweep");
+        pcm = stereoTone(13 + i % 53, 997, .08, i * .019);
+        render(chain, pcm, 2);
+        check(std::ranges::all_of(pcm, [](float x) { return std::isfinite(x); }),
+              "fast parameter and type changes keep all samples finite");
+    }
+    const auto raw = stereoTone(Rate / 10, 997, .1);
+    pcm = raw;
+    bands[0].enabled = false;
+    check(chain.publish(settings), "disable an individual section");
+    render(chain, pcm, 2);
+    check(std::equal(pcm.begin() + 2 * Rate / 50, pcm.end(), raw.begin() + 2 * Rate / 50),
+          "a disabled section settles to unity without disabling the rack");
+}
+
+void lowFrequencyAtHighSampleRates() {
+    for (int rate : {96000, 192000}) {
+        for (const auto type : {EqType::Peaking, EqType::LowShelf}) {
+            DspChain chain;
+            chain.prepare(rate, Block, 1);
+            const std::array bands{EqBand{{type, 20, .7071067811865476, 9}, true}};
+            RackSettings rack;
+            rack.enabledEffects = EqualizerEffect;
+            rack.autoHeadroom = false;
+            rack.parametricBands = bands;
+            check(chain.publish(rack), "publish a 20 Hz filter at high sample rate");
+            std::vector<float> pcm(rate);
+            for (int i = 0; i < rate; ++i)
+                pcm[i] = float(.1 * std::sin(2 * std::numbers::pi * 20 * i / rate));
+            render(chain, pcm);
+            double energy = 0;
+            for (float sample : std::span(pcm).last(rate / 2)) {
+                check(std::isfinite(sample) && std::abs(sample) < .5, "high-rate IIR stays stable at 20 Hz");
+                energy += double(sample) * sample;
+            }
+            const auto gain = 10 * std::log10(energy / (rate * .0025));
+            check(std::abs(gain - (type == EqType::Peaking ? 9 : 4.5)) < .04,
+                  "high-rate output keeps the expected low-frequency gain");
+        }
+    }
+}
+
+void apoTextRoundTripsAndDiagnoses() {
+    const auto imported = parseApoPreset("\xef\xbb\xbf# AutoEQ\r\n"
+        "Preamp: -5.125 dB\r\nFilter 1: ON PK Fc 61.25 Hz Gain +4.5 dB Q 0.9 # bass\n"
+        "Filter: OFF LS Fc 185 Hz Gain -3 dB\nFilter: ON HSC Fc 10000 Hz Gain -2.25 dB Q 0.8\n"
+        "Filter: ON LPQ Fc 15000 Hz Q 0.67\nFilter: ON HP Fc 25 Hz\nFilter: OFF NO Fc 3860 Hz Q 4.25\n"
+        "Include: other.txt\nFilter: ON AP Fc 250 Hz Q 1\nFilter: ON PK Fc nan Hz Gain 2 dB Q 1\n"
+        "Preamp: -5 dB\nFilter: ON PK Fc 50 Hz Gain 20 dB Q 1\n");
+    check(imported.hasPreamp && imported.preset.preampDb == -5.125, "import the APO preamp");
+    check(imported.preset.bands.size() == 6 && !imported.preset.bands[1].enabled && !imported.preset.bands[5].enabled,
+          "import filter aliases and individual off states");
+    check(imported.skipped == 3 && imported.unsupported == 2 && imported.warnings.front().line == 9,
+          "invalid and unsupported commands are counted with line numbers");
+    const auto roundTrip = parseApoPreset(exportApoPreset(imported.preset));
+    check(roundTrip.warnings.empty() && roundTrip.preset == imported.preset,
+          "export and re-import every supported filter without changing parameters");
+    const auto malformed = parseApoPreset("Graph: x\nFilter: ON PK Fc 40 Hz Gain 1 dB Q\nPreamp: 3 dB junk");
+    check(!malformed.hasPreamp && malformed.preset.bands.empty() && malformed.skipped == 2 &&
+          malformed.unsupported == 1, "reject missing or trailing fields");
+}
+
+void legacySettingsPromoteWithoutChangingResponse() {
+    for (const int rate : {44100, 48000, 192000}) {
+        DspChain basic, pro;
+        basic.prepare(rate, Block, 2);
+        pro.prepare(rate, Block, 2);
+        RackSettings settings;
+        settings.enabledEffects = EqualizerEffect;
+        settings.preampDb = -1.5;
+        settings.gainsDb = {2, 3, -1, 4, -5, 0, -2, 4, 1, 5};
+        check(basic.publish(settings), "publish old ten-band settings");
+        const auto migrated = legacyEqBands(settings.gainsDb, rate);
+        settings.parametricBands = migrated;
+        check(pro.publish(settings), "publish the migrated ten-band settings");
+        auto a = stereoTone(5000, 147, .1);
+        auto b = a;
+        render(basic, a, 2);
+        render(pro, b, 2);
+        check(a == b, "legacy one-octave EQ and migrated settings produce identical samples");
+    }
+    DspChain chain;
+    chain.prepare(32000, Block, 1);
+    const std::array bands{EqBand{{EqType::HighShelf, 20000, 1, 4}, true}};
+    RackSettings rack;
+    rack.enabledEffects = EqualizerEffect;
+    rack.parametricBands = bands;
+    check(chain.publish(rack), "an otherwise valid saved band may exceed a replacement device's Nyquist");
+    std::vector<float> pcm(4096, .01f);
+    render(chain, pcm);
+    check(std::ranges::all_of(pcm, [](float x) { return std::isfinite(x); }),
+          "above-Nyquist centers are adapted safely to the output format");
 }
 
 class AffineEffect final : public IDspModule {
@@ -300,6 +449,11 @@ int main() {
     try {
         disabledRackPreservesEveryBit();
         equalizerKeepsPreampAndAutomaticHeadroom();
+        parametricFilterDirections();
+        smoothParametricSweepsAndSteadyCoefficientBudget();
+        lowFrequencyAtHighSampleRates();
+        apoTextRoundTripsAndDiagnoses();
+        legacySettingsPromoteWithoutChangingResponse();
         concurrentReorderKeepsRackCoherent();
         bypassDrainsThenStopsProcessing();
         fixedLookaheadAndLimiterBypass();

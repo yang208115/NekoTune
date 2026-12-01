@@ -117,6 +117,6 @@ bool saveSetting(const QString &key, const QJsonValue &value) {
         return false;
     output.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     const auto bytes = QJsonDocument(object).toJson();
-    return output.write(bytes) == bytes.size() && output.commit();
+    return bytes.size() <= 64 * 1024 && output.write(bytes) == bytes.size() && output.commit();
 }
 } // namespace nekotune::AppPaths

@@ -1,5 +1,6 @@
 #pragma once
 #include "controllers/feature_controller.h"
+#include <QUrl>
 /// Maintains the frontend's authoritative playback snapshot from backend events and replies.
 /// Events may omit fields, so absence preserves state while an explicit zero still updates it.
 /// Commands send intent; they do not optimistically rewrite the confirmed mode or song.
@@ -56,6 +57,14 @@ class PlaybackController final : public FeatureController {
     Q_INVOKABLE void setAudioBackend(const QString &backend) { send("player.set_audio_backend", {{"backend", backend}}); }
     Q_INVOKABLE void setCrossfade(double seconds) { send("player.set_transition", {{"crossfade_seconds", seconds}}); }
     Q_INVOKABLE void setEqualizer(const QVariantMap &settings) { send("player.set_equalizer", QJsonObject::fromVariantMap(settings)); }
+    Q_INVOKABLE void previewParametricEqualizer(const QVariantMap &parameters);
+    Q_INVOKABLE void editParametricEqualizer(int revision, const QVariantMap &parameters);
+    Q_INVOKABLE QVariantList equalizerResponse(const QVariantMap &parameters, int sampleRate) const;
+    Q_INVOKABLE void importEqualizerPreset(const QString &name, const QString &text);
+    Q_INVOKABLE void exportEqualizerPreset();
+    Q_INVOKABLE void removeEqualizerPreset(const QString &name);
+    Q_INVOKABLE QVariantMap readEqualizerFile(const QUrl &url) const;
+    Q_INVOKABLE bool saveEqualizerFile(const QUrl &url, const QString &text) const;
     Q_INVOKABLE void setReplayGain(const QVariantMap &settings) { send("player.set_replay_gain", QJsonObject::fromVariantMap(settings)); }
     Q_INVOKABLE void analyzeLoudness() { send("player.analyze_loudness"); }
     Q_INVOKABLE void cancelLoudnessAnalysis() { send("player.cancel_loudness_analysis"); }
@@ -74,6 +83,9 @@ class PlaybackController final : public FeatureController {
     void playbackRateSupportedChanged();
     void songChanged();
     void audioSettingsChanged();
+    void equalizerEditFinished(int revision, const QString &error);
+    void equalizerImportFinished(const QVariantMap &report, const QString &error);
+    void equalizerExportFinished(const QString &text, const QString &error);
     void capabilitiesChanged();
     void seeked(qint64 position, int queueId);
 

@@ -6,18 +6,18 @@
 #include <atomic>
 #include <bit>
 #include <cmath>
-#include <numbers>
 #include <stdexcept>
 #include <vector>
 
 namespace nekotune::audio {
 namespace {
 
-constexpr BiquadCoefficients Identity{1, 0, 0, 0, 0};
-using Bands = std::array<BiquadCoefficients, EqualizerFrequencies.size()>;
+using Filters = std::array<EqFilter, MaxEqBands>;
+static_assert(sizeof(EqFilter) == 4 * sizeof(std::uint64_t));
 
 struct Snapshot {
-    Bands bands;
+    Filters filters;
+    std::uint64_t enabledBands;
     double preamp;
     double headroom;
     // Each nonzero nibble specifies an active slot plus one, in processing order.
@@ -55,7 +55,7 @@ class SettingsMailbox {
     // consistency orders both sequence checks around the entire payload.
     // One failed read defers the update to the next block.
     using Words = std::array<std::uint64_t, sizeof(Snapshot) / sizeof(std::uint64_t)>;
-    static_assert(sizeof(Snapshot) == sizeof(Bands) + 5 * sizeof(std::uint64_t));
+    static_assert(sizeof(Snapshot) == sizeof(Filters) + 6 * sizeof(std::uint64_t));
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
     std::atomic<std::uint64_t> m_sequence{0};
     std::array<std::atomic<std::uint64_t>, Words{}.size()> m_words{};
@@ -63,57 +63,91 @@ class SettingsMailbox {
 
 double linearGain(double db) noexcept { return std::pow(10., db / 20); }
 
-BiquadCoefficients peaking(double frequency, double rate, double db) noexcept {
-    if (db == 0 || 2 * frequency >= rate)
-        return Identity;
-    // RBJ peaking EQ with the legacy one-octave bandwidth.
-    const double angle = 2 * std::numbers::pi * frequency / rate;
-    const double sine = std::sin(angle);
-    // Bound the normalized section away from unit poles as the band
-    // approaches Nyquist at unusual device sample rates.
-    const double alpha = std::min(sine * std::sinh(std::numbers::ln2 / 2 * angle / sine), 1e8);
-    const double amplitude = linearGain(db / 2);
-    const double a0 = 1 + alpha / amplitude;
-    const double a1 = -2 * std::cos(angle) / a0;
-    return {(1 + alpha * amplitude) / a0, a1, (1 - alpha * amplitude) / a0, a1,
-            (1 - alpha / amplitude) / a0};
-}
-
 class Equalizer final : public IDspModule {
   public:
-    void prepare(int, std::size_t, std::size_t channels) override { m_states.resize(channels); }
+    void prepare(int rate, std::size_t, std::size_t channels) override {
+        m_rate = rate;
+        m_states.resize(channels);
+        m_rampQuanta = std::max(1, (rate / 50 + Quantum - 1) / Quantum);
+    }
     void reset() noexcept override {
         std::fill(m_states.begin(), m_states.end(), ChannelState{});
-        m_current.fill(Identity);
-        m_preamp = 1;
-        m_remaining = 0;
+        m_sections = {};
+        m_used = m_quantumLeft = 0;
+        m_updating = false;
+        m_preamp = m_targetPreamp = 1;
+        m_preampLeft = 0;
     }
     void configure(const Snapshot &settings, std::size_t rampFrames) noexcept {
-        m_target = settings.bands;
-        m_targetPreamp = settings.preamp;
-        m_remaining = rampFrames;
-        if (!m_remaining) {
-            m_current = m_target;
-            m_preamp = m_targetPreamp;
+        if (!rampFrames || m_targetPreamp != settings.preamp) {
+            m_targetPreamp = settings.preamp;
+            m_preampLeft = rampFrames;
+            if (!rampFrames)
+                m_preamp = m_targetPreamp;
         }
-        m_clippingRisk = m_targetPreamp > 1 ||
-                         std::any_of(m_target.begin(), m_target.end(), [](const auto &band) { return band[0] > 1; });
+        m_clippingRisk = settings.preamp > 1;
+        for (std::size_t i = 0; i < m_sections.size(); ++i) {
+            auto &section = m_sections[i];
+            const bool enabled = (settings.enabledBands & (1ull << i)) != 0;
+            const auto &filter = settings.filters[i];
+            m_clippingRisk |= enabled &&
+                (hasGain(filter.type) ? filter.gainDb > 0 : filter.type != EqType::Notch && filter.q > .7071067811865476);
+            if (section.requested == enabled && section.target == filter)
+                continue;
+            section.requested = enabled;
+            section.target = filter;
+            section.ramp = m_rampQuanta;
+            if (rampFrames) {
+                m_updating = true;
+            } else {
+                section.active = enabled;
+                section.mix = enabled ? 1. : 0.;
+                section.parameters = filter;
+                section.coefficients = enabled ? design(filter) : IdentityBiquad;
+            }
+            if (enabled)
+                m_used = std::max(m_used, i + 1);
+        }
     }
     void processBlock(std::span<float> buffer, std::size_t start, std::size_t frames) noexcept override {
         const auto channels = m_states.size();
         for (std::size_t frame = start; frame < start + frames; ++frame) {
-            if (m_remaining) {
-                const double step = 1. / double(m_remaining--);
-                for (std::size_t band = 0; band < m_current.size(); ++band)
-                    for (std::size_t i = 0; i < m_current[band].size(); ++i)
-                        m_current[band][i] = std::lerp(m_current[band][i], m_target[band][i], step);
-                m_preamp = std::lerp(m_preamp, m_targetPreamp, step);
+            if (m_preampLeft)
+                m_preamp = std::lerp(m_preamp, m_targetPreamp, 1. / double(m_preampLeft--));
+
+            if (m_updating && !m_quantumLeft)
+                beginQuantum();
+            if (m_updating) {
+                for (std::size_t i = 0; i < m_used; ++i) {
+                    auto &section = m_sections[i];
+                    if (!section.active)
+                        continue;
+                    section.mix += section.mixStep;
+                    if (section.changingCoefficients)
+                        for (std::size_t k = 0; k < section.coefficients.size(); ++k)
+                            section.coefficients[k] += section.coefficientStep[k];
+                }
+                if (--m_quantumLeft == 0) {
+                    // Snap to the calculated endpoint to avoid accumulating rounding error.
+                    for (std::size_t i = 0; i < m_used; ++i) {
+                        auto &section = m_sections[i];
+                        if (section.active)
+                            section.mix = section.endMix;
+                        if (section.changingCoefficients)
+                            section.coefficients = section.endCoefficients;
+                    }
+                }
             }
             for (std::size_t channel = 0; channel < channels; ++channel) {
                 auto &sample = buffer[frame * channels + channel];
                 double value = sample * m_preamp;
-                for (std::size_t band = 0; band < m_current.size(); ++band)
-                    value = m_states[channel][band].process(value, m_current[band]);
+                for (std::size_t i = 0; i < m_used; ++i) {
+                    const auto &section = m_sections[i];
+                    if (section.active && (section.coefficients != IdentityBiquad || section.changingCoefficients)) {
+                        const auto filtered = m_states[channel][i].process(value, section.coefficients);
+                        value = std::lerp(value, filtered, section.mix);
+                    }
+                }
                 sample = float(value);
             }
         }
@@ -121,14 +155,76 @@ class Equalizer final : public IDspModule {
     bool isActive() const noexcept override { return true; }
     bool hasClippingRisk() const noexcept override { return m_clippingRisk; }
     std::size_t latencyFrames() const noexcept override { return 0; }
+    std::uint64_t designs() const noexcept { return m_designs; }
 
   private:
-    using ChannelState = std::array<BiquadState, EqualizerFrequencies.size()>;
+    static constexpr int Quantum = 32;
+    struct Section {
+        EqFilter parameters, target;
+        BiquadCoefficients coefficients = IdentityBiquad, endCoefficients{}, coefficientStep{};
+        double mix = 0, endMix = 0, mixStep = 0;
+        int ramp = 0;
+        bool active = false, requested = false, changingCoefficients = false;
+    };
+    using ChannelState = std::array<BiquadState, MaxEqBands>;
+
+    BiquadCoefficients design(const EqFilter &filter) noexcept {
+        ++m_designs;
+        return designBiquad(filter, m_rate);
+    }
+    void beginQuantum() noexcept {
+        m_updating = false;
+        m_quantumLeft = Quantum;
+        const double fadeStep = 1. / std::max(1, m_rampQuanta / 2);
+        for (std::size_t i = 0; i < m_used; ++i) {
+            auto &section = m_sections[i];
+            if (section.changingCoefficients && section.coefficients == IdentityBiquad)
+                for (auto &channel : m_states)
+                    channel[i] = {};
+            section.changingCoefficients = false;
+            if (section.active && section.mix == 0)
+                section.active = false;
+            if (section.requested && !section.active) {
+                for (auto &channel : m_states)
+                    channel[i] = {};
+                section.active = true;
+                section.parameters = section.target;
+                section.coefficients = design(section.parameters);
+            }
+            if (!section.active)
+                continue;
+
+            const bool sameType = section.requested && section.parameters.type == section.target.type;
+            section.endMix = sameType ? std::min(1., section.mix + fadeStep)
+                                      : std::max(0., section.mix - fadeStep);
+            section.mixStep = (section.endMix - section.mix) / Quantum;
+            m_updating |= !sameType || section.mix != 1;
+            if (sameType && section.parameters != section.target) {
+                const double fraction = 1. / std::max(1, section.ramp--);
+                auto &from = section.parameters;
+                const auto &to = section.target;
+                from.frequencyHz = std::lerp(from.frequencyHz, to.frequencyHz, fraction);
+                from.q = std::lerp(from.q, to.q, fraction);
+                from.gainDb = std::lerp(from.gainDb, to.gainDb, fraction);
+                section.endCoefficients = design(from);
+                for (std::size_t k = 0; k < section.coefficients.size(); ++k)
+                    section.coefficientStep[k] = (section.endCoefficients[k] - section.coefficients[k]) / Quantum;
+                section.changingCoefficients = m_updating = true;
+            }
+        }
+        while (m_used && !m_sections[m_used - 1].active && !m_sections[m_used - 1].requested)
+            --m_used;
+        if (!m_updating)
+            m_quantumLeft = 0;
+    }
+
     std::vector<ChannelState> m_states;
-    Bands m_current{}, m_target{};
+    std::array<Section, MaxEqBands> m_sections{};
     double m_preamp = 1, m_targetPreamp = 1;
-    std::size_t m_remaining = 0;
-    bool m_clippingRisk = false;
+    std::size_t m_used = 0, m_preampLeft = 0;
+    int m_rate = 0, m_rampQuanta = 1, m_quantumLeft = 0;
+    std::uint64_t m_designs = 0;
+    bool m_updating = false, m_clippingRisk = false;
 };
 
 class Limiter final : public IDspModule {
@@ -221,6 +317,7 @@ struct DspChain::Impl {
     std::vector<float> wet;
     SettingsMailbox mailbox;
     Snapshot target{};
+    std::array<EqBand, EqualizerFrequencies.size()> legacyBands{};
     std::uint64_t lastRead = 0, route = 0;
     std::size_t rackMix = 0, fadeOutStart = 0, limiterMix = 0, limiterWarmup = 0;
     std::size_t rackLatency = 0;
@@ -250,7 +347,7 @@ struct DspChain::Impl {
             if (target.meter && !next.meter)
                 peak.store(0, std::memory_order_relaxed);
             if (started && route == next.route) {
-                if (target.bands != next.bands || target.preamp != next.preamp)
+                if ((target.enabledBands != next.enabledBands || target.filters != next.filters) || target.preamp != next.preamp)
                     eq.configure(next, fadeFrames);
                 if (targetHeadroom != next.headroom) {
                     targetHeadroom = next.headroom;
@@ -374,6 +471,7 @@ void DspChain::prepare(int sampleRate, std::size_t maxBlockSize, std::size_t cha
     if (sampleRate <= 0 || !maxBlockSize || !channels || maxBlockSize > d->wet.max_size() / channels)
         throw std::invalid_argument("Invalid DSP format");
     d->rate = sampleRate;
+    d->legacyBands = legacyEqBands({}, sampleRate);
     d->maxBlock = maxBlockSize;
     d->channels = channels;
     d->fadeFrames = std::max(1, sampleRate / 50);
@@ -419,17 +517,28 @@ bool DspChain::publish(const RackSettings &settings) noexcept {
     next.meter = settings.meterEnabled;
     const bool eqOn = (settings.enabledEffects & EqualizerEffect) != 0;
     next.preamp = eqOn ? linearGain(std::clamp(settings.preampDb, -12., 12.)) : 1;
-    double maxBoost = 0;
-    for (std::size_t i = 0; i < next.bands.size(); ++i) {
+    if (settings.parametricBands && settings.parametricBands->size() > MaxEqBands)
+        return false;
+    auto legacy = d->legacyBands;
+    for (std::size_t i = 0; i < legacy.size(); ++i) {
         if (!std::isfinite(settings.gainsDb[i]))
             return false;
-        const double gain = eqOn ? std::clamp(settings.gainsDb[i], -12., 12.) : 0;
-        const int frequency = EqualizerFrequencies[i];
-        next.bands[i] = peaking(frequency, d->rate, gain);
-        if (frequency * 2 < d->rate)
-            maxBoost = std::max(maxBoost, gain);
+        legacy[i].filter.gainDb = std::clamp(settings.gainsDb[i], -12., 12.);
     }
-    next.headroom = settings.autoHeadroom ? linearGain(-maxBoost) : 1;
+    const auto bands = settings.parametricBands.value_or(std::span<const EqBand>(legacy));
+    if (settings.parametricBands && !std::all_of(bands.begin(), bands.end(), validEqBand))
+        return false;
+    for (std::size_t i = 0; eqOn && i < bands.size(); ++i) {
+        auto filter = bands[i].filter;
+        filter.gainDb = std::clamp(filter.gainDb, -12., 12.);
+        if (settings.parametricBands)
+            filter.frequencyHz = std::min(filter.frequencyHz, maxEqFrequency(d->rate));
+        if (bands[i].enabled) {
+            next.filters[i] = filter;
+            next.enabledBands |= 1ull << i;
+        }
+    }
+    next.headroom = settings.autoHeadroom && eqOn ? linearGain(eqHeadroomDb(bands)) : 1;
     d->mailbox.publish(next);
     return true;
 }
@@ -475,5 +584,7 @@ std::size_t DspChain::latencyFrames() const noexcept {
 std::size_t DspChain::lookaheadLatencyFrames() const noexcept { return d->limiter.latencyFrames(); }
 
 float DspChain::peakLevel() const noexcept { return d->peak.load(std::memory_order_relaxed); }
+
+std::uint64_t DspChain::eqCoefficientDesigns() const noexcept { return d->eq.designs(); }
 
 } // namespace nekotune::audio

@@ -47,6 +47,73 @@ void registerPlayerApi(IpcRouter &router, ApiContext &api) {
             done(response(result, api.audioSettingsStatus()));
         }, true);
     }
+    router.registerMethod("player.preview_equalizer", [&api](const QJsonObject &params, auto done) {
+        if (!api.audioSettings) {
+            done(error(failure("Audio settings unavailable", ErrorCode::Unavailable)));
+            return;
+        }
+        const auto current = api.audioSettings->settings();
+        if (!current.equalizer.parametricMode || !params.value("parametric").isObject()) {
+            done(error(failure("Parametric settings required")));
+            return;
+        }
+        const auto candidate = parseAudioSettings(
+            {{"equalizer", QJsonObject{{"parametric", params.value("parametric")}}}}, current);
+        if (!candidate) {
+            done(error(candidate.error()));
+            return;
+        }
+        done(response(api.audioSettings->previewEqualizer(candidate.value().equalizer), {}));
+    }, true);
+    router.registerMethod("player.import_equalizer_preset", [&api](const QJsonObject &params, auto done) {
+        if (!api.audioSettings) {
+            done(error(failure("Audio settings unavailable", ErrorCode::Unavailable)));
+            return;
+        }
+        if (!params.value("name").isString() || !params.value("text").isString()) {
+            done(error(failure("EQ preset requires name and text")));
+            return;
+        }
+        const auto imported = api.audioSettings->importEqPreset(params.value("name").toString(),
+                                                                  params.value("text").toString());
+        if (!imported) {
+            done(error(imported.error()));
+            return;
+        }
+        const auto &report = imported.value().report;
+        QJsonArray warnings;
+        for (const auto &warning : report.warnings) {
+            if (warnings.size() == 12)
+                break;
+            static constexpr std::array<const char *, 4> reasons{"invalid", "unsupported", "band_limit", "duplicate_preamp"};
+            warnings.append(QJsonObject{{"line", qint64(warning.line)}, {"reason", reasons[std::size_t(warning.reason)]}});
+        }
+        auto data = api.audioSettingsStatus();
+        data.insert("import", QJsonObject{{"name", imported.value().name}, {"bands", qint64(report.preset.bands.size())},
+                                          {"preamp", report.hasPreamp}, {"skipped", qint64(report.skipped)},
+                                          {"unsupported", qint64(report.unsupported)}, {"warnings", warnings}});
+        done(success(data));
+    }, true);
+    router.registerMethod("player.export_equalizer_preset", [&api](const auto &, auto done) {
+        done(api.audioSettings ? success(QJsonObject{{"text", api.audioSettings->exportEqPreset()}})
+                               : error(failure("Audio settings unavailable", ErrorCode::Unavailable)));
+    });
+    for (const bool remove : {false, true}) {
+        router.registerMethod(remove ? "player.remove_equalizer_preset" : "player.load_equalizer_preset",
+                              [&api, remove](const QJsonObject &params, auto done) {
+            if (!api.audioSettings) {
+                done(error(failure("Audio settings unavailable", ErrorCode::Unavailable)));
+                return;
+            }
+            if (!params.value("name").isString()) {
+                done(error(failure("EQ preset name is required")));
+                return;
+            }
+            const auto name = params.value("name").toString();
+            const auto result = remove ? api.audioSettings->removeEqPreset(name) : api.audioSettings->loadEqPreset(name);
+            done(response(result, api.audioSettingsStatus()));
+        }, true);
+    }
     router.registerMethod("player.analyze_loudness", [&api](const QJsonObject &params, auto done) {
         if (!api.audioSettings) { done(error(failure("Audio settings unavailable", ErrorCode::Unavailable))); return; }
         QVector<int> ids;
