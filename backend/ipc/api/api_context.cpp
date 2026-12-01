@@ -19,6 +19,7 @@ QJsonObject ApiContext::audioSettingsStatus() const {
     settings.insert("loudness_analysis", QJsonObject{{"running", analysis.running}, {"cancelling", analysis.cancelling},
         {"cancelled", analysis.cancelled},
         {"completed", analysis.completed}, {"total", analysis.total}, {"error", analysis.error}});
+    settings.insert("resampler_bypassed", audioSettings->resamplerBypassed());
     settings.insert("sample_rate", audioSettings->sampleRate());
     QJsonArray frequencies, available;
     for (int frequency : EqualizerFrequencies) {

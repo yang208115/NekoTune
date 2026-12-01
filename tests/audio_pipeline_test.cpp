@@ -1,3 +1,4 @@
+#include "infrastructure/playback/ffmpeg_playback_backend.h"
 #include "infrastructure/playback/pcm_decoder.h"
 #include "infrastructure/playback/pcm_renderer.h"
 #include "infrastructure/playback/pcm_dsp.h"
@@ -18,6 +19,7 @@
 #include <cmath>
 #include <numbers>
 #include <limits>
+#include <mutex>
 using namespace nekotune;
 namespace {
 std::vector<float> wave(int frames, int rate, double frequency = 997, double amplitude = .25, int offset = 0) {
@@ -83,6 +85,46 @@ double rms(std::span<const float> samples) {
         energy += double(sample) * sample;
     return std::sqrt(energy / std::max<size_t>(1, samples.size()));
 }
+class CallbackTestOutput final : public audio::IAudioOutputDevice {
+  public:
+    audio::OutputDeviceFormat open(const audio::OutputDeviceConfig &config, audio::OutputCallbacks callbacks) override {
+        std::lock_guard lock(m_mutex);
+        m_callbacks = callbacks;
+        return {config.sampleRate, config.sampleRate, 480, true};
+    }
+    bool start() override {
+        std::lock_guard lock(m_mutex);
+        m_started = true;
+        ++m_generation;
+        return true;
+    }
+    void close() noexcept override {
+        std::lock_guard lock(m_mutex);
+        m_started = false;
+        m_callbacks = {};
+    }
+    int generation() {
+        std::lock_guard lock(m_mutex);
+        return m_generation;
+    }
+    bool pull(std::span<float> samples) {
+        std::lock_guard lock(m_mutex);
+        if (m_started)
+            m_callbacks.pull(m_callbacks.context, samples);
+        return m_started;
+    }
+    void unplug() {
+        std::lock_guard lock(m_mutex);
+        if (m_callbacks.deviceLost)
+            m_callbacks.deviceLost(m_callbacks.context);
+    }
+
+  private:
+    std::mutex m_mutex;
+    audio::OutputCallbacks m_callbacks;
+    bool m_started = false;
+    int m_generation = 0;
+};
 class DeferredResolver : public ISourceResolver {
   public:
     std::vector<Completion> pending;
@@ -150,6 +192,145 @@ class TransitionAudio : public TestAudioBackend {
 class AudioPipelineTest : public QObject {
     Q_OBJECT
   private slots:
+    void nativeAdapterPullSeekSwitchAndDrain() {
+        constexpr int rate = 48000;
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto first = directory.filePath("seek.wav"), second = directory.filePath("next.wav");
+        std::vector<float> pcm(rate * 2, .25f);
+        std::fill(pcm.begin() + rate, pcm.end(), -.5f);
+        QVERIFY(wav(first, rate, pcm));
+        QVERIFY(wav(second, rate, std::vector<float>(3456 * 2, .375f)));
+        auto device = std::make_unique<CallbackTestOutput>();
+        auto *output = device.get();
+        FFmpegPlaybackBackend backend(std::move(device), audio::OutputDeviceConfig{{}, {}, rate, true});
+        QSignalSpy ended(&backend, &IPlaybackBackend::ended);
+        QSignalSpy seeked(&backend, &IPlaybackBackend::seeked);
+        QSignalSpy failed(&backend, &IPlaybackBackend::audioOutputError);
+        backend.setVolume(1);
+        backend.setPcmCaptureEnabled(true);
+        backend.setSource(QUrl::fromLocalFile(first));
+        backend.play();
+        QTRY_COMPARE_WITH_TIMEOUT(output->generation(), 1, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(backend.seekable() && backend.resamplerBypassed(), 3000);
+        QCOMPARE(backend.outputSampleRate(), rate);
+
+        std::array<float, 512 * 2> block{};
+        QVERIFY(output->pull(block));
+        QCOMPARE(block.back(), .25f);
+        QTest::qWait(5);
+        QCOMPARE(backend.position(), 0); // Neither DSP nor the device queue has caught up yet.
+        for (int i = 0; i < 4; ++i) {
+            QVERIFY(output->pull(block));
+            QTest::qWait(2);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(backend.position() >= 20, 3000);
+        const auto captured = backend.takePcmBlocks();
+        QVERIFY(!captured.isEmpty());
+        QVERIFY(std::any_of(captured.cbegin(), captured.cend(), [](const auto &part) {
+            return std::find(part.samples.cbegin(), part.samples.cend(), .25f) != part.samples.cend();
+        }));
+        QCOMPARE(ended.count(), 0);
+
+        QSignalSpy metadata(&backend, &IPlaybackBackend::metadataChanged);
+        for (int i = 0; i < 10; ++i)
+            backend.seek(510 + i * 10);
+        // The owner's public generation rejects intermediate metadata.
+        // Check the exact last seek and the new stream's first callback.
+        QTRY_COMPARE_WITH_TIMEOUT(metadata.count(), 1, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(output->generation() > 1, 5000);
+        for (int i = 0; i < 4; ++i) {
+            QVERIFY(output->pull(block));
+            QVERIFY(std::all_of(block.begin(), block.end(), [](float sample) { return sample <= 0; }));
+            QTest::qWait(2);
+        }
+        QCOMPARE(block.back(), -.5f);
+        QTRY_COMPARE_WITH_TIMEOUT(seeked.count(), 1, 3000);
+        QVERIFY(seeked.front().front().toLongLong() >= 600);
+        const auto afterSeekCapture = backend.takePcmBlocks();
+        QVERIFY(!afterSeekCapture.isEmpty());
+        for (const auto &part : afterSeekCapture) {
+            QVERIFY(part.generation != captured.front().generation);
+            QVERIFY(std::all_of(part.samples.cbegin(), part.samples.cend(), [](float sample) { return sample <= 0; }));
+        }
+
+        const auto afterSeek = output->generation();
+        backend.setSource(QUrl::fromLocalFile(second));
+        backend.play();
+        backend.finishAfterCurrent();
+        QTRY_COMPARE_WITH_TIMEOUT(output->generation(), afterSeek + 1, 3000);
+        // Consume enough to hear the new song, but stop before the device
+        // queue has played the final submitted PCM and DSP tail.
+        for (int i = 0; i < 7; ++i) {
+            QVERIFY(output->pull(block));
+            QVERIFY(std::all_of(block.begin(), block.end(), [](float sample) { return sample >= 0; }));
+            QTest::qWait(2);
+        }
+        QCOMPARE(ended.count(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(backend.position() >= 40, 3000);
+        for (int i = 0; i < 4 && ended.isEmpty(); ++i) {
+            output->pull(block);
+            QTest::qWait(4);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(ended.count(), 1, 3000);
+        QCOMPARE(backend.position(), 72);
+        QCOMPARE(failed.count(), 0);
+
+        backend.setSource(QUrl::fromLocalFile(first));
+        backend.play();
+        QTRY_COMPARE_WITH_TIMEOUT(output->generation(), afterSeek + 2, 3000);
+        output->unplug();
+        QTRY_COMPARE_WITH_TIMEOUT(failed.count(), 1, 3000);
+        QVERIFY(!backend.audioOutputAvailable());
+        QVERIFY(!output->pull(block));
+    }
+
+    void nativeAdapterDefersGaplessBoundaryUntilAudible() {
+        constexpr int rate = 48000;
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto first = directory.filePath("first.wav"), second = directory.filePath("second.wav");
+        QVERIFY(wav(first, rate, std::vector<float>(4800 * 2, .2f)));
+        QVERIFY(wav(second, rate, std::vector<float>(2400 * 2, -.2f)));
+
+        auto device = std::make_unique<CallbackTestOutput>();
+        auto *output = device.get();
+        FFmpegPlaybackBackend backend(std::move(device), audio::OutputDeviceConfig{{}, {}, rate, true});
+        QSignalSpy ready(&backend, &IPlaybackBackend::nextReady);
+        QSignalSpy transition(&backend, &IPlaybackBackend::nextTrackStarted);
+        QSignalSpy ended(&backend, &IPlaybackBackend::ended);
+        backend.setVolume(1);
+        const auto initial = QUrl::fromLocalFile(first);
+        const auto following = QUrl::fromLocalFile(second);
+        backend.setSource(initial);
+        backend.preloadNext({following, 41, TransitionStrategy::Gapless});
+        QTRY_COMPARE_WITH_TIMEOUT(ready.count(), 1, 3000);
+        backend.authorizeTransition(41);
+        backend.finishAfterCurrent();
+        backend.play();
+        QTRY_COMPARE_WITH_TIMEOUT(output->generation(), 1, 3000);
+
+        std::array<float, 512 * 2> block{};
+        for (int i = 0; i < 10; ++i) {
+            QVERIFY(output->pull(block));
+            QTest::qWait(2);
+        }
+        QCOMPARE(transition.count(), 0);
+        QCOMPARE(backend.source(), initial);
+        QVERIFY(output->pull(block));
+        QTRY_COMPARE_WITH_TIMEOUT(transition.count(), 1, 3000);
+        QCOMPARE(transition.front().front().toULongLong(), quint64(41));
+        QCOMPARE(backend.source(), following);
+        QCOMPARE(ended.count(), 0);
+        for (int i = 0; i < 8 && ended.isEmpty(); ++i) {
+            output->pull(block);
+            QTest::qWait(3);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(ended.count(), 1, 3000);
+        QCOMPARE(backend.position(), 50);
+        QCOMPARE(output->generation(), 1);
+    }
+
     void decoderRingPreservesSamples_data() {
         QTest::addColumn<quint64>("capacityBytes");
         QTest::addColumn<quint64>("expectedBytes");

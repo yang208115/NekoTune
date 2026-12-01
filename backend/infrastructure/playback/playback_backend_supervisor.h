@@ -84,6 +84,7 @@ class PlaybackBackendSupervisor final : public IPlaybackBackend {
         m_equalizer = settings;
         m_active->setEqualizer(settings);
     }
+    bool resamplerBypassed() const override { return m_active->resamplerBypassed(); }
     int outputSampleRate() const override { return m_active->outputSampleRate(); }
     void setReplayGain(const ReplayGainSettings &settings) override {
         m_replayGain = settings; m_active->setReplayGain(settings);

@@ -23,10 +23,11 @@ class PcmOutputClock final {
         return std::any_of(m_pending.begin(), m_pending.end(),
                            [](const auto &boundary) { return boundary.token != 0; });
     }
-    std::vector<PcmBoundary> advance(qint64 consumed) {
+    std::vector<PcmBoundary> advance(qint64 consumed, bool drained = true) {
         m_consumed = std::max(m_consumed, consumed);
         std::vector<PcmBoundary> result;
-        while (!m_pending.empty() && m_pending.front().frame <= m_consumed - m_latency) {
+        while (!m_pending.empty() && m_pending.front().frame <= m_consumed - m_latency &&
+               (!m_pending.front().ended || drained)) {
             result.push_back(std::move(m_pending.front()));
             m_pending.pop_front();
         }

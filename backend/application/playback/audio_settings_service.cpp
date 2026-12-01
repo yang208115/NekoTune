@@ -24,6 +24,7 @@ AudioSettingsService::AudioSettingsService(IPlaybackBackend &backend, PlayerEngi
     m_eqPreviewTimer.setInterval(600);
     connect(&m_eqPreviewTimer, &QTimer::timeout, this, &AudioSettingsService::clearEqPreview);
     connect(&backend, &IPlaybackBackend::backendChanged, this, &AudioSettingsService::changed);
+    connect(&backend, &IPlaybackBackend::resamplerBypassChanged, this, &AudioSettingsService::changed);
     connect(&backend, &IPlaybackBackend::replayGainChanged, this, &AudioSettingsService::changed);
 }
 Result<void> AudioSettingsService::update(AudioSettings settings) {

@@ -55,7 +55,7 @@ PcmDsp::PcmDsp(int rate, LatencyOutput mode) : d(std::make_unique<Impl>(rate, mo
 }
 PcmDsp::~PcmDsp() = default;
 
-void PcmDsp::setSettings(const EqualizerSettings &settings) {
+audio::RackSettings playbackRackSettings(const EqualizerSettings &settings) {
     audio::RackSettings rack;
     rack.enabledEffects = settings.enabled ? audio::EqualizerEffect : 0;
     rack.autoHeadroom = settings.autoHeadroom;
@@ -68,7 +68,11 @@ void PcmDsp::setSettings(const EqualizerSettings &settings) {
     }
     // Output protection remains engaged independently of the EQ switch.
     rack.limiterEnabled = true;
-    if (!d->chain.publish(rack))
+    return rack;
+}
+
+void PcmDsp::setSettings(const EqualizerSettings &settings) {
+    if (!d->chain.publish(playbackRackSettings(settings)))
         d->problem = QStringLiteral("Invalid DSP settings");
 }
 

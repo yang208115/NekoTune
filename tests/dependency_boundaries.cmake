@@ -46,6 +46,9 @@ set(CXX20_HEADERS
 set(AUDIO_ENGINE_DIR "${SOURCE_DIR}/backend/audio_engine")
 file(GLOB_RECURSE AUDIO_ENGINE_FILES LIST_DIRECTORIES FALSE "${AUDIO_ENGINE_DIR}/*")
 foreach(PATH IN LISTS AUDIO_ENGINE_FILES)
+    if(PATH STREQUAL "${AUDIO_ENGINE_DIR}/third_party/miniaudio.h")
+        continue() # Pinned upstream platform adapter. Check all first-party includes below.
+    endif()
     if(PATH MATCHES "/CMakeLists[.]txt$")
         continue()
     endif()

@@ -4,6 +4,8 @@
 #include <span>
 #include <vector>
 namespace nekotune {
+namespace audio { struct RackSettings; }
+audio::RackSettings playbackRackSettings(const EqualizerSettings &settings);
 // Per-source gain precedes mixing; the shared EQ and limiter remain after mixing.
 class PcmGainEnvelope final {
   public:

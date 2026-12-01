@@ -1,11 +1,14 @@
 #include "audio_engine/apo_preset.h"
+#include "audio_engine/audio_output_device.h"
 #include "audio_engine/dsp_chain.h"
 #include "audio_engine/ebu_r128.h"
+#include "audio_engine/pull_audio_stream.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
@@ -410,6 +413,217 @@ void limiterProtectsInterSamplePeaks() {
     check(output.truePeak() < 1, "limited transient reconstructs below full scale");
 }
 
+void ringWraparoundAndGenerationIsolation() {
+    SpscPcmRing ring;
+    ring.prepare(4, 2);
+    ring.reset(17);
+    std::array<float, 8> input{1, -1, 2, -2, 3, -3, 4, -4};
+    std::array<float, 8> output{};
+    check(ring.readOrSilence(output, 17) == 0 && ring.underrunFrames() == 4, "empty ring fills with zero");
+    check(ring.write(input, 17) == 4 && ring.writableFrames() == 0, "ring holds its full advertised capacity");
+    check(ring.write(input, 17) == 0, "full ring keeps unread PCM");
+    check(ring.read(std::span(output).first(6), 17) == 3 &&
+              std::equal(output.begin(), output.begin() + 6, input.begin()),
+          "stereo frames stay ordered");
+    check(ring.write(input, 17) == 3 && ring.read(output, 17) == 4, "block copy wraps at capacity");
+    const std::array<float, 8> wrapped{4, -4, 1, -1, 2, -2, 3, -3};
+    check(output == wrapped, "wrapped read contains the remaining frame then new data");
+
+    check(ring.write(input, 17) == 4, "queue old generation PCM");
+    ring.beginGeneration(18);
+    check(ring.queuedFrames() == 0 && ring.write(input, 17) == 0, "writer rejects stale generation");
+    check(ring.readOrSilence(output, 17) == 0 &&
+              std::all_of(output.begin(), output.end(), [](float sample) { return sample == 0; }),
+          "reader silences discarded generation and releases its storage");
+    check(ring.write(input, 18) == 4 && ring.read(output, 17) == 0 && ring.read(output, 18) == 4 && output == input,
+          "stale reader skips old storage and leaves current audio intact");
+    ring.reset(19);
+    check(ring.underrunFrames() == 0 && ring.queuedFrames() == 0 && ring.writableFrames() == 4,
+          "quiescent reset clears indices and counters");
+}
+
+void ringConcurrentBlockTransfer() {
+    SpscPcmRing ring;
+    ring.prepare(251, 2);
+    ring.reset(42);
+    constexpr int total = 200000;
+    std::jthread producer([&](std::stop_token stop) {
+        std::array<float, 37 * 2> block{};
+        int frame = 0;
+        while (frame < total && !stop.stop_requested()) {
+            const int batch = std::min(37, total - frame);
+            for (int i = 0; i < batch; ++i) {
+                block[i * 2] = float(frame + i + 1);
+                block[i * 2 + 1] = -block[i * 2];
+            }
+            const auto count = ring.write(std::span(block).first(batch * 2), 42);
+            frame += int(count);
+            if (!count)
+                std::this_thread::yield();
+        }
+    });
+    std::array<float, 53 * 2> block{};
+    int frame = 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (frame < total && std::chrono::steady_clock::now() < deadline) {
+        const auto count = ring.read(block, 42);
+        for (std::size_t i = 0; i < count; ++i, ++frame)
+            check(block[i * 2] == float(frame + 1) && block[i * 2 + 1] == -block[i * 2],
+                  "concurrent wrap preserves order and channel pairing");
+        if (!count)
+            std::this_thread::yield();
+    }
+    check(frame == total, "concurrent ring transfer completed");
+    producer.join();
+    check(ring.queuedFrames() == 0 && ring.writableFrames() == 251, "concurrent transfer returns full capacity");
+}
+
+void ringConcurrentGenerationChanges() {
+    SpscPcmRing ring;
+    ring.prepare(24, 1);
+    std::atomic<std::uint64_t> generation{0};
+    constexpr std::uint64_t last = 1500;
+    std::jthread producer([&](std::stop_token stop) {
+        std::array<float, 24> block{};
+        for (std::uint64_t current = 1; current <= last && !stop.stop_requested(); ++current) {
+            ring.beginGeneration(current);
+            generation.store(current, std::memory_order_release);
+            block.fill(float(current));
+            ring.write(block, current);
+            std::this_thread::yield();
+        }
+        while (!stop.stop_requested() && !ring.write(block, last))
+            std::this_thread::yield();
+    });
+    std::array<float, 11> block{};
+    bool observedLast = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!observedLast && std::chrono::steady_clock::now() < deadline) {
+        const auto current = generation.load(std::memory_order_acquire);
+        const auto count = ring.readOrSilence(block, current);
+        check(std::all_of(block.begin(), block.begin() + count, [current](float value) {
+                  return value == float(current);
+              }), "a read cannot mix published generations");
+        check(std::all_of(block.begin() + count, block.end(), [](float value) { return value == 0; }),
+              "discarded samples are silenced");
+        observedLast = current == last && count != 0;
+    }
+    check(observedLast, "latest generation eventually plays");
+}
+
+class ManualOutput final : public IAudioOutputDevice {
+  public:
+    OutputDeviceFormat open(const OutputDeviceConfig &config, OutputCallbacks callbacks) override {
+        m_callbacks = callbacks;
+        return {config.sampleRate, config.sampleRate, 7, true};
+    }
+    bool start() override {
+        m_started = m_callbacks.pull != nullptr;
+        return m_started;
+    }
+    void close() noexcept override {
+        m_started = false;
+        m_callbacks = {};
+    }
+    void request(std::span<float> samples) {
+        check(m_started, "manual device active");
+        m_callbacks.pull(m_callbacks.context, samples);
+    }
+
+  private:
+    OutputCallbacks m_callbacks;
+    bool m_started = false;
+};
+
+void pullPlaybackClockAndDrain() {
+    PullAudioStream stream;
+    ManualOutput device;
+    constexpr std::uint64_t generation = 22;
+    const auto format = device.open({{}, {}, Rate, true}, {&stream, [](void *self, std::span<float> output) noexcept {
+        static_cast<PullAudioStream *>(self)->pull(output);
+    }});
+    stream.prepare(format.sampleRate, 61, format.latencyFrames, generation, {});
+    check(device.start(), "start the simulated callback device");
+    stream.setPlaying(true);
+
+    std::array<float, 16> first{}, second{}, output{};
+    first.fill(.25f);
+    second.fill(-.5f);
+    check(stream.write(std::span(first).first(6), generation) == 3, "submit initial PCM");
+    device.request(output);
+    check(stream.underrunFrames() == 5 && stream.audibleFrames() == 1 &&
+              output[4] == .25f && output[5] == .25f && output[6] == 0,
+          "pull outputs available PCM, zero-fills underrun and subtracts the device queue");
+    device.request(output);
+    check(stream.audibleFrames() == 3 && !stream.inputEnded() && !stream.drained(),
+          "starvation ages queued audio but does not end or advance through silence");
+    check(stream.write(second, generation) == 8, "queue recovered PCM");
+    stream.finishInput(generation - 1);
+    check(!stream.inputEnded(), "stale EOF ignored after reset");
+    stream.finishInput(generation);
+    check(stream.inputEnded() && !stream.drained() && stream.write(first, generation) == 0, "EOF seals input only");
+
+    stream.setPlaying(false);
+    device.request(output);
+    check(stream.queuedFrames() == 8 && !stream.drained(), "pause keeps pending source audio");
+    stream.setPlaying(true);
+    device.request(output);
+    check(output == second && stream.audibleFrames() == 4 && !stream.drained(),
+          "recovered data plays after pause, before hardware drain");
+    device.request(std::span(output).first(12));
+    check(!stream.drained() && stream.audibleFrames() == 10, "last device frame remains pending");
+    device.request(std::span(output).first(2));
+    check(stream.drained() && stream.audibleFrames() == 11 && output[0] == 0, "end only after the final frame ages");
+    device.close();
+}
+
+void pullSeekResetsLimiterAndCapture() {
+    PullAudioStream stream;
+    RackSettings settings;
+    settings.limiterEnabled = true;
+    constexpr std::uint64_t seekGeneration = 2, songGeneration = 3;
+    stream.prepare(Rate, 1024, 0, 1, settings);
+    const auto latency = stream.dspLatency();
+    check(latency >= Rate * 3 / 1000 && latency <= Rate * 5 / 1000 + 64, "clock sees DSP lookahead");
+    stream.setPlaying(true);
+    std::vector<float> old(2 * 1024, .8f), next(2 * 8, -.25f);
+    check(stream.write(old, 1) == 1024, "queue the outgoing song");
+    std::vector<float> output(2 * (3 * latency + 32), 0);
+    stream.pull(output);
+    check(output.back() > 0, "old song put samples into limiter delay and software queue");
+
+    stream.prepare(Rate, 1024, 3, seekGeneration, settings, 4);
+    check(stream.write(old, 1) == 0 && stream.audibleFrames() == 0, "seek starts a new generation");
+    stream.setPlaying(true);
+    stream.setCapture(true);
+    stream.setVolume(.5f);
+    check(stream.write(next, seekGeneration) == 8, "post-seek PCM accepted");
+    stream.finishInput(seekGeneration);
+    stream.pull(output);
+    check(stream.drained() && stream.audibleFrames() == latency + 8, "DSP tail is consumed before the stream drains");
+    check(std::all_of(output.begin(), output.begin() + 2 * (latency + 1), [](float pcm) { return pcm == 0; }),
+          "seek flushes old limiter samples and fades in the new stream");
+    check(output[2 * (latency + 1)] == -.03125f && output[2 * (latency + 7)] == -.125f,
+          "fade and volume are rendered on the device thread");
+    PullAudioStream::CaptureBlock capture;
+    check(stream.takeCapture(capture) && capture.firstFrame == 0 && capture.samples[2 * (latency + 7)] == -.125f,
+          "captured PCM matches the rendered output");
+    stream.prepare(Rate, 1024, 0, songGeneration, settings);
+    stream.setPlaying(true);
+    stream.pull(output);
+    check(!stream.takeCapture(capture) && !stream.inputEnded() && !stream.drained() &&
+              std::all_of(output.begin(), output.end(), [](float pcm) { return pcm == 0; }),
+          "new song clears capture, drain state and leftover PCM");
+}
+
+void directPathRequiresRateLayoutAndNoMix() {
+    check(canBypassResampler(48000, 48000, true, false), "matched stereo PCM can bypass SRC");
+    check(!canBypassResampler(44100, 48000, true, false) && !canBypassResampler(48000, 48000, false, false) &&
+              !canBypassResampler(48000, 48000, true, true) && !canBypassResampler(48000, 48000, true, false, 1.1) &&
+              !canBypassResampler(0, 0, true, false),
+          "conversion, mixing, rate changes and unknown formats prevent a direct path");
+}
+
 void loudnessUsesWeightedGatedWindows() {
     EbuR128 meter;
     const auto reference = stereoTone(3 * Rate, 1000, std::pow(10., -23. / 20));
@@ -459,6 +673,12 @@ int main() {
         fixedLookaheadAndLimiterBypass();
         limiterProtectsInterSamplePeaks();
         loudnessUsesWeightedGatedWindows();
+        ringWraparoundAndGenerationIsolation();
+        ringConcurrentBlockTransfer();
+        ringConcurrentGenerationChanges();
+        pullPlaybackClockAndDrain();
+        pullSeekResetsLimiterAndCapture();
+        directPathRequiresRateLayoutAndNoMix();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         return 1;
