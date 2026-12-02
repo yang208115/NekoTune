@@ -9,6 +9,7 @@
 #include <QList>
 #include <QUrl>
 namespace nekotune {
+namespace audio { struct RackConvolution; }
 struct AudioOutputPort {
     QString id;
     QString name;
@@ -62,6 +63,7 @@ class IPlaybackBackend : public QObject {
     virtual void finishAfterCurrent() {}
     virtual void setEqualizer(const EqualizerSettings &) {}
     virtual void setEffectsRack(const audio::EffectsRackSettings &) {}
+    virtual void setConvolution(const audio::RackConvolution &) {}
     virtual float gainReductionDb() const { return 0; }
     virtual AudioSignalPath signalPath() const { return {}; }
     virtual void setSignalTelemetryEnabled(bool) {}

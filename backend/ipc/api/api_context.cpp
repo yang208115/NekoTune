@@ -12,6 +12,7 @@ QJsonObject ApiContext::audioSettingsStatus() const {
     settings.insert("crossfade_supported", capabilities.crossfade);
     settings.insert("equalizer_supported", capabilities.equalizer);
     settings.insert("effects_supported", capabilities.effectsRack);
+    settings.insert("convolution_status", convolutionStatusJson(audioSettings->convolutionStatus()));
     settings.insert("compressor_gain_reduction_db", audioSettings->gainReductionDb());
     settings.insert("replay_gain_supported", capabilities.replayGain);
     const auto gain = audioSettings->replayGainStatus();

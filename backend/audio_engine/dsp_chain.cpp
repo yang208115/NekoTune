@@ -1,6 +1,7 @@
 #include "audio_engine/dsp_chain.h"
 #include "audio_engine/biquad.h"
 #include "audio_engine/builtin_effects.h"
+#include "audio_engine/convolution.h"
 #include "audio_engine/true_peak.h"
 
 #include <algorithm>
@@ -25,6 +26,8 @@ struct Snapshot {
     std::uint64_t route;
     std::uint64_t limiter;
     std::uint64_t meter;
+    std::uint64_t resetEpoch;
+    double convolutionMix;
     EffectCoefficients effects;
 };
 
@@ -57,11 +60,51 @@ class SettingsMailbox {
     // consistency orders both sequence checks around the entire payload.
     // One failed read defers the update to the next block.
     using Words = std::array<std::uint64_t, sizeof(Snapshot) / sizeof(std::uint64_t)>;
-    static_assert(sizeof(Snapshot) == sizeof(Filters) + 21 * sizeof(std::uint64_t));
+    static_assert(sizeof(Snapshot) == sizeof(Filters) + 23 * sizeof(std::uint64_t));
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
     std::atomic<std::uint64_t> m_sequence{0};
     std::array<std::atomic<std::uint64_t>, Words{}.size()> m_words{};
 };
+
+// Three slots have exclusive writer, reader and exchange ownership. The
+// callback transfers slot indices only. Reference counts and destruction
+// stay on the control thread. The epoch in the exchange word pairs the IR
+// with the corresponding seqlock settings even during rapid publications.
+class ImpulseMailbox {
+  public:
+    std::uint64_t publish(const std::shared_ptr<const PreparedImpulse> &impulse) noexcept {
+        if (m_published == impulse.get())
+            return m_writeEpoch;
+        m_published = impulse.get();
+        m_slots[m_write] = impulse;
+        const auto published = (++m_writeEpoch << 2) | m_write;
+        m_write = m_exchange.exchange(published, std::memory_order_acq_rel) & 3;
+        m_slots[m_write].reset();
+        return m_writeEpoch;
+    }
+
+    bool read(std::uint64_t epoch, const PreparedImpulse *&impulse) noexcept {
+        if (epoch != m_readEpoch) {
+            auto published = m_exchange.load(std::memory_order_acquire);
+            if ((published >> 2) != epoch ||
+                !m_exchange.compare_exchange_strong(published, m_read, std::memory_order_acq_rel))
+                return false;
+            m_read = published & 3;
+            m_readEpoch = epoch;
+        }
+        impulse = m_slots[m_read].get();
+        return true;
+    }
+
+  private:
+    std::array<std::shared_ptr<const PreparedImpulse>, 3> m_slots;
+    std::atomic<std::uint64_t> m_exchange{1};
+    std::uint64_t m_write = 2, m_read = 0, m_writeEpoch = 0, m_readEpoch = 0;
+    const PreparedImpulse *m_published = nullptr;
+};
+
+inline constexpr auto ConvolutionSlot = static_cast<unsigned>(RackEffect::Convolution);
+inline constexpr auto ConvolutionEffect = effectBit(RackEffect::Convolution);
 
 double linearGain(double db) noexcept { return std::pow(10., db / 20); }
 
@@ -334,16 +377,18 @@ struct DspChain::Impl {
     Crossfeed crossfeed;
     StereoField stereoField;
     ChannelMatrix channelMatrix;
+    Convolution convolution;
     std::array<IDspModule *, MaxEffects> modules{&eq, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-                                                &compressor, &crossfeed, &stereoField, &channelMatrix};
+                                                &compressor, &crossfeed, &stereoField, &channelMatrix, &convolution};
     std::uint32_t registered = 0, available = 0;
     int rate = 0;
     std::size_t channels = 0, maxBlock = 0, fadeFrames = 0;
     std::vector<float> wet;
     SettingsMailbox mailbox;
+    ImpulseMailbox impulses;
     Snapshot target{};
     std::array<EqBand, EqualizerFrequencies.size()> legacyBands{};
-    std::uint64_t lastRead = 0, route = 0;
+    std::uint64_t lastRead = 0, route = 0, resetEpoch = 0;
     std::size_t rackMix = 0, fadeOutStart = 0, limiterMix = 0, limiterWarmup = 0;
     std::size_t rackLatency = 0;
     bool started = false, limiterRunning = false;
@@ -362,10 +407,15 @@ struct DspChain::Impl {
         channelMatrix.configure(values.channelMatrix, ramp);
     }
 
-    void selectRack() noexcept {
+    bool selectRack() noexcept {
+        const PreparedImpulse *impulse;
+        if (!impulses.read(target.resetEpoch, impulse))
+            return false;
         for (auto old = route; old; old >>= 4)
             modules[slot(old)]->reset();
         route = target.route;
+        resetEpoch = target.resetEpoch;
+        convolution.attach(impulse, float(target.convolutionMix));
         rackLatency = 0;
         for (auto next = route; next; next >>= 4)
             rackLatency += modules[slot(next)]->latencyFrames();
@@ -373,6 +423,7 @@ struct DspChain::Impl {
         configureEffects(target.effects, 0);
         headroom = targetHeadroom = target.headroom;
         headroomRamp = 0;
+        return true;
     }
 
     void readSettings() noexcept {
@@ -382,8 +433,9 @@ struct DspChain::Impl {
                 peak.store(0, std::memory_order_relaxed);
                 rms.store(0, std::memory_order_relaxed);
             }
-            if (started && !fadeOutStart && route == next.route) {
+            if (started && !fadeOutStart && route == next.route && resetEpoch == next.resetEpoch) {
                 configureEffects(next.effects, fadeFrames);
+                convolution.setMix(float(next.convolutionMix), fadeFrames);
                 if ((target.enabledBands != next.enabledBands || target.filters != next.filters) || target.preamp != next.preamp)
                     eq.configure(next, fadeFrames);
                 if (targetHeadroom != next.headroom) {
@@ -404,11 +456,11 @@ struct DspChain::Impl {
 
     void processRack(std::span<float> pcm, DspObservation *observation) noexcept {
         while (!pcm.empty()) {
-            if (!fadeOutStart && route != target.route) {
+            if (!fadeOutStart && (route != target.route || resetEpoch != target.resetEpoch)) {
                 if (rackMix)
                     fadeOutStart = rackMix;
-                else
-                    selectRack();
+                else if (!selectRack())
+                    return;
             }
             if (!route)
                 return;
@@ -455,7 +507,8 @@ struct DspChain::Impl {
             pcm = pcm.subspan(block.size());
             if (fadingOut && rackMix == 0) {
                 fadeOutStart = 0;
-                selectRack();
+                if (!selectRack())
+                    return;
             }
         }
     }
@@ -503,9 +556,15 @@ struct DspChain::Impl {
 
     RackStatus activeRack() const noexcept {
         RackStatus status{route, 0, float(headroom), limiterRunning};
-        for (auto active = route; active; active >>= 4)
-            if (modules[slot(active)]->hasClippingRisk())
-                status.clippingRiskMask |= 1u << slot(active);
+        for (auto active = route; active; active >>= 4) {
+            const auto id = slot(active);
+            if (modules[id]->hasClippingRisk())
+                status.clippingRiskMask |= 1u << id;
+            if (id == ConvolutionSlot) {
+                status.convolutionTaps = convolution.taps();
+                status.convolutionLatencyFrames = convolution.latencyFrames();
+            }
+        }
         return status;
     }
 };
@@ -560,7 +619,7 @@ void DspChain::reset() noexcept {
 }
 
 std::optional<std::uint64_t> RackSettings::activeRoute(std::uint32_t available) const noexcept {
-    auto enabled = enabledEffects;
+    auto enabled = enabledEffects & ~ConvolutionEffect;
     if (effects.compressor.enabled)
         enabled |= effectBit(RackEffect::Compressor);
     if (effects.crossfeed.enabled)
@@ -569,6 +628,8 @@ std::optional<std::uint64_t> RackSettings::activeRoute(std::uint32_t available) 
         enabled |= effectBit(RackEffect::StereoField);
     if (effects.channelMatrix.enabled)
         enabled |= effectBit(RackEffect::ChannelMatrix);
+    if (convolution.enabled && convolution.impulse)
+        enabled |= ConvolutionEffect;
     enabled &= available;
     std::uint32_t seen = 0;
     std::uint64_t route = 0;
@@ -591,7 +652,11 @@ bool DspChain::publish(const RackSettings &settings) noexcept {
         return false;
     Snapshot next{};
     next.effects = effectCoefficients(settings.effects, d->rate);
-    const auto route = settings.activeRoute(d->available);
+    if (!std::isfinite(settings.convolution.mix) || settings.convolution.mix < 0 || settings.convolution.mix > 1)
+        return false;
+    const bool convolutionReady = settings.convolution.enabled && settings.convolution.impulse &&
+        impulseFormat(*settings.convolution.impulse).sampleRate == d->rate && (d->available & ConvolutionEffect);
+    const auto route = settings.activeRoute(convolutionReady ? d->available : d->available & ~ConvolutionEffect);
     if (!route)
         return false;
     next.route = *route;
@@ -638,7 +703,13 @@ bool DspChain::publish(const RackSettings &settings) noexcept {
     std::uint32_t activeMask = 0;
     for (auto active = next.route; active; active >>= 4)
         activeMask |= 1u << Impl::slot(active);
-    d->configured = {next.route, risk & activeMask, float(next.headroom), settings.limiterEnabled};
+    const auto impulse = convolutionReady ? settings.convolution.impulse : nullptr;
+    if (impulse && settings.convolution.mix > 0 && impulseClippingRisk(*impulse))
+        risk |= ConvolutionEffect;
+    next.convolutionMix = settings.convolution.mix;
+    next.resetEpoch = d->impulses.publish(impulse);
+    d->configured = {next.route, risk & activeMask, float(next.headroom), settings.limiterEnabled,
+                     impulse ? impulseFormat(*impulse).taps : 0, d->convolution.latencyFrames()};
     d->mailbox.publish(next);
     return true;
 }
@@ -712,6 +783,8 @@ std::size_t DspChain::latencyFrames() const noexcept {
 }
 
 std::size_t DspChain::lookaheadLatencyFrames() const noexcept { return d->limiter.latencyFrames(); }
+
+std::size_t DspChain::convolutionTailFrames() const noexcept { return d->convolution.tailFrames(); }
 
 float DspChain::peakLevel() const noexcept { return d->peak.load(std::memory_order_relaxed); }
 

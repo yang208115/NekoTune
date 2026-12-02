@@ -16,7 +16,7 @@ std::optional<audio::EqPreset> parsePreset(const QJsonObject &json) {
 }
 // The order is the persisted permutation of stable IDs, independent of the
 // implementation's slot numbers.
-constexpr std::array EffectIds{"equalizer", "compressor", "crossfeed", "stereo_field", "channel_matrix"};
+constexpr std::array EffectIds{"equalizer", "compressor", "crossfeed", "stereo_field", "channel_matrix", "convolution"};
 
 QString effectId(unsigned slot) {
     const auto found = std::find(audio::BuiltinEffectOrder.begin(), audio::BuiltinEffectOrder.end(),
@@ -35,7 +35,12 @@ QJsonObject rackStatusJson(const audio::RackStatus &rack) {
         const unsigned slot = unsigned(route & 15) - 1;
         const auto id = effectId(slot);
         order.append(id);
-        modules.insert(id, QJsonObject{{"active", true}, {"clippingRisk", bool(rack.clippingRiskMask & (1u << slot))}});
+        QJsonObject status{{"active", true}, {"clippingRisk", bool(rack.clippingRiskMask & (1u << slot))}};
+        if (slot == static_cast<unsigned>(audio::RackEffect::Convolution)) {
+            status.insert("taps", qint64(rack.convolutionTaps));
+            status.insert("latency_frames", qint64(rack.convolutionLatencyFrames));
+        }
+        modules.insert(id, status);
     }
     return {{"order", order}, {"modules", modules}, {"clippingRisk", rack.clippingRiskMask != 0},
             {"headroom", QJsonObject{{"active", rack.headroomGain < 1}, {"clippingRisk", false},
@@ -121,17 +126,20 @@ bool readEffects(const QJsonValue &value, audio::EffectsRackSettings &rack) {
         return false;
     const auto json = value.toObject();
     for (auto it = json.begin(); it != json.end(); ++it) {
-        if (it.key() != "order" && std::none_of(EffectIds.begin() + 1, EffectIds.end(), [&it](const char *id) {
+        if (it.key() != "order" && std::none_of(EffectIds.begin() + 1, EffectIds.end() - 1, [&it](const char *id) {
                 return it.key() == id;
             }))
             return false;
     }
     if (json.contains("order")) {
         const auto order = json.value("order").toArray();
-        if (order.size() != qsizetype(rack.order.size()))
+        const auto currentSize = qsizetype(rack.order.size());
+        // Preserve the order saved by versions with only five effects.
+        if (order.size() != currentSize && order.size() != currentSize - 1)
             return false;
-        for (std::size_t i = 0; i < rack.order.size(); ++i) {
-            const auto id = order[qsizetype(i)].toString();
+        rack.order.back() = audio::RackEffect::Convolution;
+        for (qsizetype i = 0; i < order.size(); ++i) {
+            const auto id = order[i].toString();
             const auto found = std::find_if(EffectIds.begin(), EffectIds.end(), [&id](const char *key) {
                 return id == key;
             });
@@ -190,6 +198,34 @@ QJsonObject audioTelemetryJson(const std::optional<audio::SignalTelemetry> &tele
                 dsp.preLimiterOverload || telemetry->clipped}, {"rack", rack}};
 }
 
+QJsonObject convolutionStatusJson(const ConvolutionStatus &status) {
+    return {{"state", status.state}, {"error", status.error}, {"pending_path", status.pendingPath},
+            {"sample_rate", status.sampleRate}, {"channels", int(status.channels)}, {"taps", qint64(status.taps)}};
+}
+
+Result<ConvolutionSettings> parseConvolutionSettings(const QJsonObject &patch, ConvolutionSettings settings) {
+    for (auto it = patch.begin(); it != patch.end(); ++it) {
+        if (it.key() == "path" && it->isString()) {
+            settings.path = it->toString();
+        } else if (it.key() == "enabled" && it->isBool()) {
+            settings.enabled = it->toBool();
+        } else if (it.key() == "normalize" && it->isBool()) {
+            settings.normalize = it->toBool();
+        } else if (it.key() == "trim_db" && it->isDouble()) {
+            settings.trimDb = it->toDouble();
+        } else if (it.key() == "mix" && it->isDouble()) {
+            settings.mix = it->toDouble();
+        } else {
+            return failure("convolution_invalid_parameters");
+        }
+    }
+    if (patch.contains("path") && settings.path.isEmpty() && !patch.contains("enabled"))
+        settings.enabled = false;
+    if (const auto valid = validateConvolutionSettings(settings); !valid)
+        return valid.error();
+    return settings;
+}
+
 QJsonObject audioSettingsJson(const AudioSettings &settings) {
     QJsonArray gains;
     for (double gain : settings.equalizer.gains)
@@ -208,6 +244,10 @@ QJsonObject audioSettingsJson(const AudioSettings &settings) {
                      {"crossfade_seconds", settings.crossfadeSeconds},
                      {"replay_gain", QJsonObject{{"mode", settings.replayGain.mode}, {"preamp_db", settings.replayGain.preampDb}}},
                      {"equalizer", equalizer}, {"effects", effectsJson(settings.effectsRack)}};
+    const auto &convolution = settings.convolution;
+    json.insert("convolution", QJsonObject{{"path", convolution.path}, {"enabled", convolution.enabled},
+                                          {"normalize", convolution.normalize}, {"trim_db", convolution.trimDb},
+                                          {"mix", convolution.mix}});
     if (!settings.eqPresets.empty()) {
         QJsonArray presets;
         for (const auto &saved : settings.eqPresets) {
@@ -222,6 +262,14 @@ QJsonObject audioSettingsJson(const AudioSettings &settings) {
 Result<AudioSettings> parseAudioSettings(const QJsonObject &patch, AudioSettings settings) {
     if (patch.contains("effects") && !readEffects(patch.value("effects"), settings.effectsRack))
         return failure("Invalid DSP rack settings");
+    if (patch.contains("convolution")) {
+        if (!patch.value("convolution").isObject())
+            return failure("convolution_invalid_parameters");
+        const auto parsed = parseConvolutionSettings(patch.value("convolution").toObject(), settings.convolution);
+        if (!parsed)
+            return parsed.error();
+        settings.convolution = parsed.value();
+    }
     if (patch.contains("replay_gain")) {
         if (!patch.value("replay_gain").isObject()) return failure("replay_gain must be an object");
         const auto gain = patch.value("replay_gain").toObject();

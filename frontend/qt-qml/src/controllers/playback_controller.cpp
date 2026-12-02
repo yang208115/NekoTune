@@ -126,6 +126,22 @@ void PlaybackController::apply(const QJsonObject &data) {
 }
 
 
+void PlaybackController::setConvolution(const QVariantMap &settings) {
+    const auto revision = ++m_convolutionRequest;
+    send("player.set_convolution", QJsonObject::fromVariantMap(settings),
+         [this, revision](const QJsonObject &, const QString &error) {
+             if (revision == m_convolutionRequest)
+                 emit convolutionEditFinished(error);
+         }, false);
+}
+
+void PlaybackController::chooseConvolutionFile(const QUrl &file) {
+    if (file.isLocalFile())
+        setConvolution({{"path", file.toLocalFile()}});
+    else
+        emit convolutionEditFinished("convolution_invalid_path");
+}
+
 void PlaybackController::setDspRack(const QVariantMap &settings) {
     send("player.set_dsp_rack", QJsonObject::fromVariantMap(settings),
          [this](const QJsonObject &data, const QString &error) {

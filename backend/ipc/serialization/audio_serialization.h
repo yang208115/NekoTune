@@ -5,6 +5,8 @@
 namespace nekotune {
 QJsonObject audioSignalPathJson(const AudioSignalPath &path);
 QJsonObject audioTelemetryJson(const std::optional<audio::SignalTelemetry> &telemetry);
+QJsonObject convolutionStatusJson(const ConvolutionStatus &status);
+Result<ConvolutionSettings> parseConvolutionSettings(const QJsonObject &patch, ConvolutionSettings settings);
 QJsonObject audioSettingsJson(const AudioSettings &settings);
 Result<AudioSettings> parseAudioSettings(const QJsonObject &patch, AudioSettings settings = {});
 } // namespace nekotune

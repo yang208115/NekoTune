@@ -1,5 +1,6 @@
 #pragma once
 #include "domain/playback/playback_backend.h"
+#include "audio_engine/dsp_chain.h"
 #include <QSet>
 #include <memory>
 namespace nekotune {
@@ -88,6 +89,10 @@ class PlaybackBackendSupervisor final : public IPlaybackBackend {
         m_effectsRack = settings;
         m_active->setEffectsRack(settings);
     }
+    void setConvolution(const audio::RackConvolution &convolution) override {
+        m_convolution = convolution;
+        m_active->setConvolution(convolution);
+    }
     AudioSignalPath signalPath() const override { return m_active->signalPath(); }
     void setSignalTelemetryEnabled(bool enabled) override {
         m_telemetryEnabled = enabled;
@@ -115,6 +120,7 @@ class PlaybackBackendSupervisor final : public IPlaybackBackend {
     QSet<QUrl> m_sources;
     EqualizerSettings m_equalizer;
     audio::EffectsRackSettings m_effectsRack;
+    audio::RackConvolution m_convolution;
     ReplayGainSettings m_replayGain;
     double m_volume = .8, m_rate = 1;
     bool m_captureEnabled = false, m_telemetryEnabled = false;

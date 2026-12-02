@@ -1,12 +1,22 @@
 #pragma once
 #include "application/playback/player_engine.h"
+#include "audio_engine/convolution.h"
+#include <QThreadPool>
 #include <QTimer>
 namespace nekotune {
 class AudioSettingsService final : public QObject {
     Q_OBJECT
   public:
     using Saver = std::function<bool(const AudioSettings &)>;
-    AudioSettingsService(IPlaybackBackend &backend, PlayerEngine &player, AudioSettings settings = {}, Saver save = {});
+    using Impulse = std::shared_ptr<const audio::PreparedImpulse>;
+    using ImpulseLoader = std::function<Result<Impulse>(const ConvolutionSettings &, int, std::stop_token)>;
+    using ConvolutionCompletion = std::function<void(Result<void>)>;
+    AudioSettingsService(IPlaybackBackend &backend, PlayerEngine &player, AudioSettings settings = {}, Saver save = {},
+                         ImpulseLoader loadImpulse = {});
+    ~AudioSettingsService() override;
+    void shutdown();
+    void updateConvolution(ConvolutionSettings settings, bool reload, ConvolutionCompletion done);
+    ConvolutionStatus convolutionStatus() const;
     AudioSettings settings() const { return m_settings; }
     QString activeBackend() const { return m_backend.backendName(); }
     BackendCapabilities capabilities() const { return m_backend.backendCapabilities(); }
@@ -53,5 +63,27 @@ class AudioSettingsService final : public QObject {
     AnalysisStarter m_startAnalysis;
     std::function<void()> m_cancelAnalysis;
     LoudnessAnalysisStatus m_analysis;
+
+    struct PendingImpulse {
+        ConvolutionSettings settings;
+        ConvolutionCompletion done;
+        bool persist;
+    };
+    void refreshConvolution();
+    void cancelImpulse();
+    void startImpulse(PendingImpulse request, int rate);
+    void completeImpulse(quint64 revision, Result<Impulse> result);
+    Result<void> commitConvolution(const ConvolutionSettings &settings, Impulse impulse, bool persist);
+    int convolutionRate() const { return sampleRate() > 0 ? sampleRate() : 48000; }
+
+    ImpulseLoader m_loadImpulse;
+    QThreadPool m_impulsePool;
+    std::stop_source m_impulseStop;
+    std::optional<PendingImpulse> m_pendingImpulse;
+    Impulse m_preparedImpulse;
+    ConvolutionStatus m_convolutionStatus;
+    quint64 m_impulseRevision = 0;
+    int m_impulseRate = 0;
+    bool m_stopping = false;
 };
 } // namespace nekotune

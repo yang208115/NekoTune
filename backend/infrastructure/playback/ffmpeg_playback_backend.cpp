@@ -4,6 +4,7 @@
 #include "infrastructure/playback/pcm_renderer.h"
 #include "infrastructure/playback/pcm_capture_buffer.h"
 #include "audio_engine/pull_audio_stream.h"
+#include "audio_engine/convolution.h"
 #include "infrastructure/playback/pcm_output_clock.h"
 #include <QPointer>
 #include <algorithm>
@@ -215,8 +216,19 @@ class PcmOutputWorker final : public QObject {
             renderer->finishAfterCurrent();
     }
     qint64 position() const {
-        return publicBaseMs +
-               (rate > 0 ? std::max<qint64>(0, clock.mediaFrame(consumed) - publicStart) * 1000 / rate : 0);
+        if (rate <= 0)
+            return publicBaseMs;
+        auto mediaFrame = clock.mediaFrame(consumed);
+        if (renderer && renderer->finished())
+            mediaFrame = std::min(mediaFrame, renderer->framesRendered());
+        return publicBaseMs + std::max<qint64>(0, mediaFrame - publicStart) * 1000 / rate;
+    }
+    audio::RackSettings rackSettings() const {
+        auto settings = playbackRackSettings(equalizer, effectsRack);
+        settings.convolution = convolution;
+        if (rate > 0 && convolution.impulse && audio::impulseFormat(*convolution.impulse).sampleRate != rate)
+            settings.convolution.enabled = false;
+        return settings;
     }
     void reportRate(int sampleRate) {
         post([sampleRate](auto &backend) {
@@ -253,7 +265,13 @@ class PcmOutputWorker final : public QObject {
                 audibleInfo.sampleRate, path.outputSampleRate,
                 audibleInfo.stereoLayout && path.stereoOutput && rate == path.outputSampleRate, mixing);
         } else {
-            path.rack.route = playbackRackSettings(equalizer, effectsRack).activeRoute().value_or(0);
+            const auto settings = rackSettings();
+            path.rack.route = settings.activeRoute().value_or(0);
+            if (settings.convolution.enabled && settings.convolution.impulse) {
+                path.rack.convolutionTaps = audio::impulseFormat(*settings.convolution.impulse).taps;
+                if (settings.convolution.mix > 0 && audio::impulseClippingRisk(*settings.convolution.impulse))
+                    path.rack.clippingRiskMask |= audio::effectBit(audio::RackEffect::Convolution);
+            }
         }
         if (reportedPathEpoch == epoch && reportedPath == path)
             return;
@@ -457,7 +475,7 @@ class PcmOutputWorker final : public QObject {
         // Hardware buffering is counted separately by the callback clock.
         const auto fadeIn = streamGeneration || seeking || publicBaseMs > 0 ? rate / 200 : 0;
         if (!callback.stream.prepare(rate, size_t(rate) * 60 / 1000, outputFormat.latencyFrames, ++streamGeneration,
-                                     playbackRackSettings(equalizer, effectsRack), fadeIn)) {
+                                     rackSettings(), fadeIn)) {
             closeOutput();
             return false;
         }
@@ -469,7 +487,7 @@ class PcmOutputWorker final : public QObject {
         return true;
     }
     void publishRack() {
-        if (outputOpen && !callback.stream.publish(playbackRackSettings(equalizer, effectsRack)))
+        if (outputOpen && !callback.stream.publish(rackSettings()))
             outputError("Invalid DSP settings");
     }
     void closeOutput() {
@@ -635,6 +653,7 @@ class PcmOutputWorker final : public QObject {
     quint64 reportedPathEpoch = 0;
     EqualizerSettings equalizer;
     audio::EffectsRackSettings effectsRack;
+    audio::RackConvolution convolution;
     ReplayGainSettings replayGain;
     std::shared_ptr<IAudioDecoder> loaded, nextDecoder;
     std::unique_ptr<PcmRenderer> renderer;
@@ -800,6 +819,12 @@ void FFmpegPlaybackBackend::setEqualizer(const EqualizerSettings &settings) {
 void FFmpegPlaybackBackend::setEffectsRack(const audio::EffectsRackSettings &settings) {
     dispatch([settings](auto &worker) {
         worker.effectsRack = settings;
+        worker.publishRack();
+    });
+}
+void FFmpegPlaybackBackend::setConvolution(const audio::RackConvolution &convolution) {
+    dispatch([convolution](auto &worker) {
+        worker.convolution = convolution;
         worker.publishRack();
     });
 }

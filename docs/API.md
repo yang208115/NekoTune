@@ -231,7 +231,7 @@ DSP 机架通过 `player.set_dsp_rack` 保存顺序或局部模块参数，响�
 | `stereo_field` | `width` 0～2，`mid_db` 和 `side_db` −12～12 dB |
 | `channel_matrix` | 布尔值 `mono`、`swap`、`mute_l`、`mute_r`、`invert_l`、`invert_r`。单声道取左右平均，静音和相位反转作用于矩阵输出 |
 
-带 `order` 的请求须包含五个唯一模块标识。每个模块含布尔值 `enabled`，更改 EQ 开关仍走 `player.set_equalizer`。
+带 `order` 的请求包含六个唯一模块标识，其中第六个为 `convolution`。旧五项数组仍可载入，卷积附加在数组末尾。更改 EQ 或卷积开关分别走 `player.set_equalizer` 与 `player.set_convolution`。
 
 实际能力来自运行中的后端，可能因受控回退而不同于保存的偏好；输出采样率为 0 时各频段暂不可用。FFmpeg 当前仅支持原速，`playback_rate_supported` 为 false，不改写已存储的倍速值。手动切歌不使用 Crossfade；预加载不发布 `player.track_changed`，边界到达才提交选择、更新播放次数和歌词。
 
@@ -242,6 +242,14 @@ DSP 机架通过 `player.set_dsp_rack` 保存顺序或局部模块参数，响�
 ```
 
 `source` 为 `off`、`tag`、`analysis`、`missing` 或 `unavailable`。`gain_db` 为选定模式、预增益及峰值余量合成后的 ReplayGain 目标增益，不含 EQ／动态限幅。缺少对应数据时不套用预增益、不回退另一模式，返回 `missing` / `0`；Qt 返回 `unavailable` / `0`。分析 `completed` 为完成或已有数据跳过的文件数，`error` 为最近错误，取消及部分失败时可能小于 `total`。分析分组、−18 LUFS 目标、静音与缓存失效规则见 [音频引擎](audio-engine.md)。
+
+### IR 卷积
+
+`player.set_convolution` 接收部分更新。字段为本地绝对 `path`、布尔 `enabled`、布尔 `normalize`、`trim_db`（−24 至 +6 dB）及 `mix`（0–1）。默认关闭卷积、启用峰值归一化、Trim 为 0 dB、湿声比例为 1。传入 `{"path":""}` 清除 IR 并关闭卷积。同一路径可以重新加载，已有文件选中后通过 DSP 机架独立开关和排序。
+
+请求修改文件、归一化或 Trim 时，后端异步校验并准备 IR。成功后保存并启用所请求的配置，读取、校验或保存失败时保留此前配置和兼容当前采样率的 IR。后发有效请求可取代仍在准备的请求。响应和 `player.audio_settings_changed` 返回 `audio_settings.convolution` 与 `convolution_status`。后者包含 `state`（`empty`、`loading`、`ready`、`error` 或 `unavailable`）、`pending_path`、错误代码和已准备的 `sample_rate`、`channels`、`taps`。
+
+支持 8–192 kHz 的 RIFF/WAV、PCM 16/24/32 位及 IEEE Float 32/64 位。上限为 4 MiB、2 秒以及重采样前后各 65,536 抽头。单声道 IR 共同应用于左右声道，双声道 IR 独立应用，四声道文件按输入到输出的 LL、LR、RL、RR 排列。活动模块在信号路径中报告 `taps`、`latency_frames` 和 `clippingRisk`。
 
 ### 音频信号路径与电平遥测
 

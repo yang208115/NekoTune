@@ -9,10 +9,12 @@ ColumnLayout {
     required property var translator
     required property var rack
     required property bool eqEnabled
+    property var convolution: ({})
+    property var convolutionStatus: ({})
     property string selectedEffect: ""
     property bool pending: false
     property string errorText: ""
-    readonly property var order: rack.order || ["equalizer", "compressor", "crossfeed", "stereo_field", "channel_matrix"]
+    readonly property var order: rack.order || ["equalizer", "compressor", "crossfeed", "stereo_field", "channel_matrix", "convolution"]
     readonly property var numericFields: ({
         compressor: [
             ["threshold_db", -60, 0, -18, "dB"], ["ratio", 1, 20, 3, ""],
@@ -29,7 +31,11 @@ ColumnLayout {
         const value = (rack[effect] || {})[key]
         return typeof value === "number" ? value : fallback
     }
-    function isOn(effect) { return effect === "equalizer" ? eqEnabled : Boolean((rack[effect] || {}).enabled) }
+    function isOn(effect) {
+        if (effect === "equalizer") return eqEnabled
+        if (effect === "convolution") return Boolean(convolution.enabled)
+        return Boolean((rack[effect] || {}).enabled)
+    }
     function submit(patch) {
         if (!controller || !enabled || pending)
             return
@@ -57,6 +63,10 @@ ColumnLayout {
     Connections {
         target: root.controller
         ignoreUnknownSignals: true
+        function onConvolutionEditFinished(error) {
+            if (root.selectedEffect !== "convolution")
+                root.errorText = error ? root.t(error) : ""
+        }
         function onDspRackEditFinished(error) {
             root.pending = false
             root.errorText = error
@@ -83,7 +93,8 @@ ColumnLayout {
                 objectName: "dspToggle_" + row.modelData
                 text: root.t("audio_dsp_" + row.modelData)
                 checked: root.isOn(row.modelData)
-                enabled: !root.pending
+                enabled: !root.pending && (row.modelData !== "convolution"
+                    || (Boolean(root.convolution.path) && root.convolutionStatus.state !== "loading"))
                 palette.windowText: Theme.textPrimary
                 Accessible.name: text
                 onClicked: {
@@ -91,6 +102,8 @@ ColumnLayout {
                     checked = Qt.binding(() => root.isOn(row.modelData))
                     if (row.modelData === "equalizer")
                         root.controller.setEqualizer({enabled: next})
+                    else if (row.modelData === "convolution")
+                        root.controller.setConvolution({enabled: next})
                     else
                         root.setParameter(row.modelData, "enabled", next)
                 }
@@ -190,6 +203,15 @@ ColumnLayout {
                 }
             }
         }
+    }
+
+    IRConvolutionSettings {
+        Layout.fillWidth: true
+        visible: root.selectedEffect === "convolution"
+        controller: root.controller
+        translator: root.translator
+        settings: root.convolution
+        status: root.convolutionStatus
     }
 
     Label {

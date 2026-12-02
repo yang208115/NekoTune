@@ -1,4 +1,5 @@
 #include "infrastructure/playback/ffmpeg_playback_backend.h"
+#include "infrastructure/playback/impulse_file.h"
 #include "infrastructure/playback/pcm_decoder.h"
 #include "infrastructure/playback/pcm_renderer.h"
 #include "infrastructure/playback/pcm_dsp.h"
@@ -89,10 +90,12 @@ double rms(std::span<const float> samples) {
 }
 class CallbackTestOutput final : public audio::IAudioOutputDevice {
   public:
+    explicit CallbackTestOutput(int negotiatedRate = 0) : m_negotiatedRate(negotiatedRate) {}
     audio::OutputDeviceFormat open(const audio::OutputDeviceConfig &config, audio::OutputCallbacks callbacks) override {
         std::lock_guard lock(m_mutex);
         m_callbacks = callbacks;
-        return {config.sampleRate, config.sampleRate, 480, true, config.name, "virtual", config.exclusive};
+        const int rate = m_negotiatedRate ? m_negotiatedRate : config.sampleRate;
+        return {rate, rate, 480, true, config.name, "virtual", config.exclusive};
     }
     bool start() override {
         std::lock_guard lock(m_mutex);
@@ -126,6 +129,7 @@ class CallbackTestOutput final : public audio::IAudioOutputDevice {
     audio::OutputCallbacks m_callbacks;
     bool m_started = false;
     int m_generation = 0;
+    int m_negotiatedRate = 0;
 };
 class DeferredResolver : public ISourceResolver {
   public:
@@ -1155,7 +1159,9 @@ class AudioPipelineTest : public QObject {
         const auto saved = audioSettingsJson(edited.value());
         const auto reloaded = parseAudioSettings(saved);
         QVERIFY(reloaded && reloaded.value() == edited.value());
-        QVERIFY(saved.value("effects").toObject().value("order").toArray() == order);
+        auto migrated = order;
+        migrated.append("convolution");
+        QCOMPARE(saved.value("effects").toObject().value("order").toArray(), migrated);
 
         for (const auto &bad : {QJsonObject{{"order", QJsonArray{"equalizer"}}},
                                 QJsonObject{{"order", QJsonArray{"compressor", "compressor", "equalizer", "crossfeed", "stereo_field"}}},
@@ -1192,6 +1198,167 @@ class AudioPipelineTest : public QObject {
         QVERIFY(partial.value().effectsRack.effects.channelMatrix == persisted.effectsRack.effects.channelMatrix);
         QVERIFY(partial.value().effectsRack.order == persisted.effectsRack.order);
     }
+    void convolutionSettingsApplyAsynchronouslyAndKeepPreviousIrOnFailure() {
+        constexpr int rate = 44100;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto ir = dir.filePath("impulse.wav"), broken = dir.filePath("bad.wav");
+        const auto slow = dir.filePath("slow.wav"), program = dir.filePath("program.wav");
+        QVERIFY(wav(ir, rate, {.25f}, 1));
+        QVERIFY(wav(slow, rate, {.5f}, 1));
+        QFile badFile(broken);
+        QVERIFY(badFile.open(QIODevice::WriteOnly));
+        QCOMPARE(badFile.write("bad"), 3);
+        badFile.close();
+        QVERIFY(wav(program, rate, std::vector<float>(rate * 8, .4f)));
+        auto device = std::make_unique<CallbackTestOutput>(rate);
+        auto *output = device.get();
+        FFmpegPlaybackBackend backend(std::move(device), audio::OutputDeviceConfig{{}, "DAC", 48000, true});
+        StoreFixture store(dir.filePath("convolution.db"));
+        QueueService queue(store.queueRepo, store.songRepo, store.db);
+        PlayerEngine player(backend, queue);
+        AudioSettings saved;
+        bool allowSave = true;
+        int saves = 0;
+        auto *controlThread = QThread::currentThread();
+        std::atomic<bool> onControlThread = false, slowStarted = false;
+        AudioSettingsService service(backend, player, {}, [&](const AudioSettings &next) {
+            ++saves;
+            if (!allowSave)
+                return false;
+            saved = next;
+            return true;
+        }, [&](const ConvolutionSettings &next, int sampleRate, std::stop_token stop) {
+            if (QThread::currentThread() == controlThread)
+                onControlThread.store(true);
+            if (next.path == slow) {
+                slowStarted.store(true);
+                while (!stop.stop_requested())
+                    QTest::qSleep(1);
+            }
+            return loadImpulseFile(next, sampleRate, stop);
+        });
+
+        const auto patch = parseConvolutionSettings({{"path", ir}, {"normalize", false}, {"enabled", true}}, {});
+        QVERIFY(patch);
+        QVERIFY(!parseConvolutionSettings({{"path", "relative.wav"}}, {}));
+        QVERIFY(!parseConvolutionSettings({{"path", "https://example.invalid/ir.wav"}}, {}));
+        QVERIFY(!parseConvolutionSettings({{"mix", 1.01}}, patch.value()));
+        QVERIFY(!parseConvolutionSettings({{"trim_db", -24.01}}, patch.value()));
+        QVERIFY(!parseConvolutionSettings({{"normalize", 1}}, patch.value()));
+        std::optional<Result<void>> completed;
+        const auto record = [&](Result<void> result) { completed = result; };
+        service.updateConvolution(patch.value(), true, record);
+        QCOMPARE(service.convolutionStatus().state, "loading");
+        QVERIFY(!completed && service.settings().convolution.path.isEmpty());
+        QTRY_VERIFY(completed.has_value());
+        QVERIFY(*completed && !onControlThread.load());
+        QCOMPARE(service.convolutionStatus().state, "ready");
+        QCOMPARE(service.convolutionStatus().sampleRate, 48000);
+        QVERIFY(saved.convolution == patch.value());
+        QCOMPARE(parseAudioSettings(audioSettingsJson(saved)).value(), saved);
+
+        backend.setVolume(1);
+        backend.setSource(QUrl::fromLocalFile(program));
+        backend.play();
+        QTRY_COMPARE(output->generation(), 1);
+        QTRY_VERIFY(service.convolutionStatus().sampleRate == rate && backend.signalPath().dspActive());
+        QCOMPARE(service.convolutionStatus().taps, 1u);
+        QCOMPARE(service.convolutionStatus().channels, 1u);
+        std::array<float, 480 * 2> buffer{};
+        for (int i = 0; i < 12; ++i) {
+            QVERIFY(output->pull(buffer));
+            QTest::qWait(3);
+        }
+        QVERIFY(std::abs(buffer.back() - .1f) < 1e-6);
+        const auto json = audioSignalPathJson(backend.signalPath());
+        const auto rack = json.value("rack").toObject();
+        QCOMPARE(rack.value("order").toArray(), QJsonArray{"convolution"});
+        const auto convolution = rack.value("modules").toObject().value("convolution").toObject();
+        QCOMPARE(convolution.value("latency_frames").toInt(-1), 0);
+        QCOMPARE(convolution.value("taps").toInt(), 1);
+        QCOMPARE(saves, 1); // Rate adaptation does not persist again or reopen the device.
+
+        auto next = patch.value();
+        next.path = broken;
+        completed.reset();
+        service.updateConvolution(next, true, record);
+        QTRY_VERIFY(completed.has_value());
+        QVERIFY(!*completed);
+        QCOMPARE(completed->error().message, "convolution_invalid_wave");
+        QCOMPARE(service.convolutionStatus().error, "convolution_invalid_wave");
+        QVERIFY(service.settings().convolution == saved.convolution && backend.signalPath().dspActive());
+        QVERIFY(output->pull(buffer));
+        QVERIFY(std::abs(buffer.back() - .1f) < 1e-6);
+
+        next = patch.value();
+        next.trimDb = -6;
+        allowSave = false;
+        completed.reset();
+        service.updateConvolution(next, false, record);
+        QTRY_VERIFY(completed.has_value());
+        QVERIFY(!*completed);
+        QCOMPARE(completed->error().message, "convolution_save_failed");
+        QCOMPARE(service.settings().convolution.trimDb, 0.);
+        QVERIFY(backend.signalPath().dspActive());
+
+        allowSave = true;
+        next.path = slow;
+        int cancelled = 0;
+        service.updateConvolution(next, true, [&](Result<void> result) {
+            if (!result && result.error().code == ErrorCode::Cancelled)
+                ++cancelled;
+        });
+        QTRY_VERIFY(slowStarted.load());
+        const auto clear = parseConvolutionSettings({{"path", ""}}, service.settings().convolution);
+        QVERIFY(clear && !clear.value().enabled);
+        completed.reset();
+        service.updateConvolution(clear.value(), true, record);
+        QVERIFY(completed && *completed);
+        QCOMPARE(cancelled, 1);
+        QTRY_VERIFY(!backend.signalPath().dspActive());
+        QCOMPARE(service.convolutionStatus().state, "empty");
+        QTest::qWait(15);
+        QCOMPARE(cancelled, 1);
+        QVERIFY(saved.convolution.path.isEmpty());
+        QCOMPARE(output->generation(), 1);
+    }
+
+    void convolutionTailKeepsPlaybackPositionAtMediaEnd() {
+        constexpr int rate = 48000;
+        QTemporaryDir dir;
+        const auto ir = dir.filePath("delayed.wav"), source = dir.filePath("short.wav");
+        std::vector<float> impulse(4801);
+        impulse.back() = .5f;
+        QVERIFY(wav(ir, rate, impulse, 1));
+        QVERIFY(wav(source, rate, std::vector<float>(2400 * 2, .2f)));
+        auto device = std::make_unique<CallbackTestOutput>();
+        auto *output = device.get();
+        FFmpegPlaybackBackend backend(std::move(device), audio::OutputDeviceConfig{{}, {}, rate, true});
+        const auto prepared = loadImpulseFile({ir, true, false}, rate, {});
+        QVERIFY(prepared);
+        backend.setVolume(1);
+        backend.setConvolution({prepared.value(), true, 1});
+        backend.setSource(QUrl::fromLocalFile(source));
+        backend.finishAfterCurrent();
+        backend.play();
+        QSignalSpy ended(&backend, &IPlaybackBackend::ended);
+        QTRY_COMPARE(output->generation(), 1);
+        bool heardTail = false;
+        std::array<float, 480 * 2> buffer{};
+        for (int i = 0; i < 20 && ended.isEmpty(); ++i) {
+            if (!output->pull(buffer))
+                break; // The worker can close output just before delivering ended.
+            if (i >= 10 && buffer.back() > .09)
+                heardTail = true;
+            QTest::qWait(3);
+            QVERIFY(backend.position() <= 50);
+        }
+        QTRY_COMPARE(ended.count(), 1);
+        QCOMPARE(backend.position(), 50);
+        QVERIFY(heardTail);
+    }
+
     void settingsPersistenceFailureAndRestartPreference() {
         QTemporaryDir dir;
         StoreFixture store(dir.filePath("settings.db"));

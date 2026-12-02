@@ -51,6 +51,21 @@ void registerPlayerApi(IpcRouter &router, ApiContext &api) {
             done(response(result, api.audioSettingsStatus()));
         }, true);
     }
+    router.registerMethod("player.set_convolution", [&api](const QJsonObject &params, auto done) {
+        if (!api.audioSettings) {
+            done(error(failure("convolution_unavailable", ErrorCode::Unavailable)));
+            return;
+        }
+        const auto candidate = parseConvolutionSettings(params, api.audioSettings->settings().convolution);
+        if (!candidate) {
+            done(error(candidate.error()));
+            return;
+        }
+        api.audioSettings->updateConvolution(candidate.value(), params.contains("path"),
+            [&api, done = std::move(done)](Result<void> result) {
+                done(response(result, api.audioSettingsStatus()));
+            });
+    });
     router.registerMethod("player.preview_equalizer", [&api](const QJsonObject &params, auto done) {
         if (!api.audioSettings) {
             done(error(failure("Audio settings unavailable", ErrorCode::Unavailable)));

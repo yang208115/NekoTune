@@ -3,6 +3,7 @@
 #include "audio_engine/effect_settings.h"
 #include "domain/result.h"
 #include "domain/playback/replay_gain.h"
+#include "domain/playback/convolution_settings.h"
 #include <QString>
 #include <algorithm>
 #include <array>
@@ -48,6 +49,7 @@ struct AudioSettings {
     ReplayGainSettings replayGain;
     std::vector<NamedEqPreset> eqPresets;
     audio::EffectsRackSettings effectsRack;
+    ConvolutionSettings convolution;
     bool operator==(const AudioSettings &) const = default;
 };
 inline bool validEqGain(double gain) {
@@ -80,6 +82,8 @@ inline Result<void> validateAudioSettings(const AudioSettings &settings) {
         return equalizer;
     if (!audio::validEffectOrder(settings.effectsRack.order) || !audio::validEffects(settings.effectsRack.effects))
         return failure("Invalid DSP rack order or parameter range");
+    if (const auto convolution = validateConvolutionSettings(settings.convolution); !convolution)
+        return convolution;
     if (settings.eqPresets.size() > MaxEqPresets)
         return failure("Too many EQ presets");
     for (std::size_t i = 0; i < settings.eqPresets.size(); ++i) {

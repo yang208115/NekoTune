@@ -13,9 +13,9 @@ void initializeParametric(EqualizerSettings &eq, int sampleRate) {
 }
 } // namespace
 AudioSettingsService::AudioSettingsService(IPlaybackBackend &backend, PlayerEngine &player, AudioSettings settings,
-                                           Saver save)
+                                           Saver save, ImpulseLoader loadImpulse)
     : m_backend(backend), m_player(player), m_settings(std::move(settings)), m_startupPreference(m_settings.backend),
-      m_save(std::move(save)) {
+      m_save(std::move(save)), m_loadImpulse(std::move(loadImpulse)) {
     initializeParametric(m_settings.equalizer, sampleRate());
     m_player.setCrossfadeSeconds(m_settings.crossfadeSeconds);
     m_backend.setEqualizer(m_settings.equalizer);
@@ -24,15 +24,22 @@ AudioSettingsService::AudioSettingsService(IPlaybackBackend &backend, PlayerEngi
     m_eqPreviewTimer.setSingleShot(true);
     m_eqPreviewTimer.setInterval(600);
     connect(&m_eqPreviewTimer, &QTimer::timeout, this, &AudioSettingsService::clearEqPreview);
-    connect(&backend, &IPlaybackBackend::backendChanged, this, &AudioSettingsService::changed);
+    m_impulsePool.setMaxThreadCount(1);
+    connect(&backend, &IPlaybackBackend::backendChanged, this, [this] {
+        refreshConvolution();
+        emit changed();
+    });
     connect(&backend, &IPlaybackBackend::signalPathChanged, this, &AudioSettingsService::changed);
     connect(&backend, &IPlaybackBackend::replayGainChanged, this, &AudioSettingsService::changed);
+    refreshConvolution();
 }
 Result<void> AudioSettingsService::update(AudioSettings settings) {
     initializeParametric(settings.equalizer, sampleRate());
     auto valid = validateAudioSettings(settings);
     if (!valid)
         return valid;
+    if (settings.convolution != m_settings.convolution)
+        return failure("Use player.set_convolution to change the impulse response");
     if (settings == m_settings) {
         clearEqPreview();
         return {};

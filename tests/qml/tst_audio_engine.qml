@@ -37,6 +37,43 @@ Rectangle {
             audioSettings = Object.assign({}, audioSettings, {effects: effects})
             dspRackEditFinished("")
         }
+        property var convolutionRequest: ({})
+        property url fileRequest: ""
+        property var pendingConvolution: null
+        signal convolutionEditFinished(string error)
+        function chooseConvolutionFile(file) {
+            fileRequest = file
+            setConvolution({path: decodeURIComponent(String(file).substring(7))})
+        }
+        function setConvolution(patch) {
+            convolutionRequest = patch
+            const updated = Object.assign({}, audioSettings.convolution || {}, patch)
+            if (patch.path) {
+                pendingConvolution = updated
+                audioSettings = Object.assign({}, audioSettings, {
+                    convolution_status: {state: "loading", pending_path: patch.path}})
+                return
+            }
+            if (patch.path === "") {
+                updated.enabled = false
+                pendingConvolution = null
+            }
+            audioSettings = Object.assign({}, audioSettings, {convolution: updated,
+                convolution_status: updated.path ? {state: "ready", channels: 4, sample_rate: 48000, taps: 870}
+                                                 : {state: "empty"}})
+            convolutionEditFinished("")
+        }
+        function finishConvolution(error) {
+            if (error) {
+                audioSettings = Object.assign({}, audioSettings, {
+                    convolution_status: {state: "error", error: error}})
+            } else {
+                audioSettings = Object.assign({}, audioSettings, {convolution: pendingConvolution,
+                    convolution_status: {state: "ready", channels: 4, sample_rate: 48000, taps: 870}})
+            }
+            pendingConvolution = null
+            convolutionEditFinished(error)
+        }
         property int analysisStarts: 0
         property int analysisCancels: 0
         function setAudioBackend(backend) { requestedBackend = backend }
@@ -115,6 +152,8 @@ Rectangle {
             audio.requestedBackend = ""; audio.requestedEq = ({}); audio.requestedFade = -1
             audio.requestedReplay = ({}); audio.analysisStarts = 0; audio.analysisCancels = 0
             audio.requestedRack = ({}); audio.persistedRack = ""; audio.rejectRack = false
+            audio.convolutionRequest = ({}); audio.fileRequest = ""; audio.pendingConvolution = null
+            audio.convolutionEditFinished("")
             findChild(panel, "audioDspRack").selectedEffect = ""
             audio.previews = []; audio.commits = []; audio.importRequest = ({}); audio.rejectEdit = false
             const editor = findChild(panel, "parametricEqEditor")
@@ -123,8 +162,9 @@ Rectangle {
             waitForRendering(panel)
         }
         function showSignalPath() {
-            const rack = {order: ["compressor", "equalizer"],
-                modules: {compressor: {active: true, clippingRisk: true}, equalizer: {active: true}},
+            const rack = {order: ["compressor", "convolution", "equalizer"],
+                modules: {compressor: {active: true, clippingRisk: true}, equalizer: {active: true},
+                    convolution: {active: true, taps: 1024, latency_frames: 0}},
                 headroom: {active: true, gain_db: -2}, limiter: {active: true}}
             function route(role, rate, gain) {
                 return {role: role, decode: {format: "flac", sample_rate: rate, channels: 2, bit_depth: 24},
@@ -153,6 +193,7 @@ Rectangle {
             const order = findChild(panel, "audioPathRack").text
             verify(order.indexOf(panel.t("audio_dsp_compressor")) < order.indexOf(panel.t("audio_dsp_equalizer")))
             verify(order.includes(panel.t("audio_path_risk")))
+            verify(order.includes(panel.t("audio_convolution_path").arg(1024).arg(0)))
             const compressor = Object.assign({}, path.rack.modules.compressor, {gainReductionDb: 5.25})
             const rack = Object.assign({}, path.rack, {
                 modules: Object.assign({}, path.rack.modules, {compressor: compressor}),
@@ -293,6 +334,63 @@ Rectangle {
             const screenshot = scene.fixtures.screenshotPath("dsp-rack")
             if (screenshot) grabImage(scene).save(screenshot)
         }
+        function test_convolutionWavSettings() {
+            const effects = Object.assign({}, audio.audioSettings.effects,
+                {order: audio.audioSettings.effects.order.concat(["convolution"])})
+            audio.audioSettings = Object.assign({}, audio.audioSettings,
+                {effects: effects, convolution: {path: "", normalize: true, trim_db: 0, mix: 1, enabled: false}})
+            const toggle = findChild(panel, "dspToggle_convolution")
+            verify(!toggle.enabled)
+            mouseClick(findChild(panel, "dspEdit_convolution"))
+            const dialog = findChild(panel, "convolutionFileDialog")
+            dialog.selectedFile = scene.fixtures.convolutionFixture()
+            dialog.accepted()
+            compare(String(audio.fileRequest), String(dialog.selectedFile))
+            compare(audio.audioSettings.convolution_status.state, "loading")
+            verify(findChild(panel, "convolutionLoadState").visible)
+            verify(!findChild(panel, "convolutionNormalize").enabled)
+            audio.finishConvolution("")
+            tryVerify(() => toggle.enabled)
+            const path = findChild(panel, "convolutionPath")
+            verify(path.text.includes("Room & hall.wav"))
+            compare(path.textFormat, Text.PlainText)
+            verify(findChild(panel, "convolutionLoadState").text.includes("870"))
+            mouseClick(toggle)
+            compare(audio.convolutionRequest.enabled, true)
+            verify(toggle.checked)
+
+            mouseClick(findChild(panel, "convolutionNormalize"))
+            compare(audio.convolutionRequest.normalize, false)
+            const trim = findChild(panel, "convolution_trim_db")
+            trim.forceActiveFocus()
+            trim.text = "-7.5"
+            keyClick(Qt.Key_Return)
+            compare(audio.convolutionRequest.trim_db, -7.5)
+            const mix = findChild(panel, "convolution_mix")
+            mix.forceActiveFocus()
+            mix.text = "25"
+            keyClick(Qt.Key_Return)
+            compare(audio.convolutionRequest.mix, 0.25)
+
+            const confirmed = path.text
+            audio.chooseConvolutionFile("file:///tmp/broken.wav")
+            audio.finishConvolution("convolution_invalid_wave")
+            const error = findChild(panel, "convolutionError")
+            compare(error.text, panel.t("convolution_invalid_wave"))
+            compare(error.textFormat, Text.PlainText)
+            compare(path.text, confirmed)
+            verify(toggle.checked)
+
+            mouseClick(findChild(panel, "dspUp_convolution"))
+            compare(audio.requestedRack.order[4], "convolution")
+            waitForRendering(panel)
+            const screenshot = scene.fixtures.screenshotPath("convolution")
+            if (screenshot) grabImage(scene).save(screenshot)
+            mouseClick(findChild(panel, "convolutionClear"))
+            compare(audio.convolutionRequest.path, "")
+            verify(!toggle.checked && !toggle.enabled)
+        }
+
         function test_dspRackFailedSaveRestoresConfirmedControls() {
             const rack = findChild(panel, "audioDspRack")
             audio.rejectRack = true

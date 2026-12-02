@@ -279,6 +279,8 @@ Rectangle {
             controller: root.controller
             translator: root.translator
             rack: root.settings.effects || ({})
+            convolution: root.settings.convolution || ({})
+            convolutionStatus: root.settings.convolution_status || ({})
             eqEnabled: Boolean(root.eq.enabled)
         }
     }

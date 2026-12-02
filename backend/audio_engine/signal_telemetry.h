@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 
@@ -11,6 +12,7 @@ struct RackStatus {
     std::uint32_t clippingRiskMask = 0;
     float headroomGain = 1;
     bool limiterActive = false;
+    std::size_t convolutionTaps = 0, convolutionLatencyFrames = 0;
     bool operator==(const RackStatus &) const = default;
 };
 

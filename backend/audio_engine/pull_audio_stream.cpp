@@ -15,11 +15,11 @@ bool PullAudioStream::prepare(int rate, std::size_t capacity, std::size_t output
     m_lastObservedRack = m_dsp.configuredRack();
     m_limiterEnabled = settings.limiterEnabled;
     m_dspLatency = m_limiterEnabled ? m_dsp.lookaheadLatencyFrames() : 0;
-    m_tail = m_dspLatency;
+    m_tail = 0;
     m_deviceQueue.assign(outputLatency, 0);
     m_deviceOffset = m_submitted = m_played = 0;
     m_fadeIn = fadeInFrames;
-    m_tailSubmitted = false;
+    m_ending = m_tailSubmitted = false;
     m_generation = generation;
     m_playing = m_inputEnded = m_drained = false;
     m_gainReduction.store(0, std::memory_order_relaxed);
@@ -149,24 +149,36 @@ bool PullAudioStream::pull(std::span<float> output) noexcept {
         auto block = output.first(frames * 2);
         std::size_t valid = 0;
         if (playing && !m_tailSubmitted) {
-            valid = m_ring.read(block, m_generation);
-            if (inputEnded()) {
-                if (valid < frames) {
-                    // Acquiring EOF also acquires the last write. Check for
-                    // new input once more before initializing the DSP tail.
+            const auto process = [&](std::size_t start, std::size_t count) {
+                if (!count)
+                    return;
+                m_dsp.processBlock(block, start, count, observation ? &observation->dsp : nullptr);
+                peakReduction = std::max(peakReduction, m_dsp.gainReductionDb());
+            };
+            if (!m_ending) {
+                valid = m_ring.read(block, m_generation);
+                const bool ended = inputEnded();
+                if (ended && valid < frames) {
+                    // Observing EOF also acquires the last producer write.
                     valid += m_ring.read(block.subspan(valid * 2), m_generation);
-                    const auto tail = std::min(m_tail, frames - valid);
-                    std::fill_n(block.data() + valid * 2, tail * 2, 0.0f);
-                    valid += tail;
-                    m_tail -= tail;
                 }
-                m_tailSubmitted = m_tail == 0 && m_ring.queuedFrames() == 0;
-            } else if (valid < frames) {
-                m_underruns.fetch_add(frames - valid, std::memory_order_relaxed);
+                process(0, valid);
+                if (ended && m_ring.queuedFrames() == 0) {
+                    m_ending = true;
+                    m_tail = m_dspLatency + m_dsp.convolutionTailFrames();
+                } else if (!ended && valid < frames) {
+                    m_underruns.fetch_add(frames - valid, std::memory_order_relaxed);
+                }
+            }
+            if (m_ending) {
+                const auto tail = std::min(m_tail, frames - valid);
+                std::fill_n(block.data() + valid * 2, tail * 2, 0.0f);
+                process(valid, tail);
+                valid += tail;
+                m_tail -= tail;
+                m_tailSubmitted = m_tail == 0;
             }
             if (valid) {
-                m_dsp.processBlock(block, 0, valid, observation ? &observation->dsp : nullptr);
-                peakReduction = std::max(peakReduction, m_dsp.gainReductionDb());
                 // Fade in audible samples after a disruptive seek/device reopen.
                 for (std::size_t i = 0; m_fadeIn && i < valid; ++i) {
                     const auto frame = m_submitted + i;

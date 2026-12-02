@@ -81,6 +81,7 @@ add_library(nekotune_infrastructure STATIC
     infrastructure/lyrics/lyrics_storage.cpp
     infrastructure/lyrics/sidecar_store.cpp
     infrastructure/playback/audio_output_devices.cpp
+    infrastructure/playback/impulse_file.cpp
     infrastructure/playback/pcm_decoder.cpp
     infrastructure/playback/pcm_renderer.cpp
     infrastructure/playback/pcm_dsp.cpp
@@ -124,6 +125,7 @@ add_library(nekotune_application STATIC
     application/playback/shuffle_strategy_service.cpp
     application/playback/audio_output_service.cpp
     application/playback/audio_settings_service.cpp
+    application/playback/audio_settings_convolution.cpp
     application/playback/player_engine.cpp
     application/playback/queue_service.cpp
 )

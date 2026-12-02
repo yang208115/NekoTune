@@ -58,6 +58,7 @@
         <file>qml/components/AudioEngineSettings.qml</file>
         <file>qml/components/AudioSignalPathView.qml</file>
         <file>qml/components/DspRackSettings.qml</file>
+        <file>qml/components/IRConvolutionSettings.qml</file>
         <file>qml/components/ParametricEqEditor.qml</file>
         <file>qml/components/EqResponsePlot.qml</file>
         <file>qml/components/EqPresetDialog.qml</file>

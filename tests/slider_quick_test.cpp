@@ -2,6 +2,7 @@
 #include "controllers/playback_controller.h"
 #include "extensions/extension_view.h"
 #include "i18n.h"
+#include <QFile>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QTemporaryDir>
@@ -21,6 +22,13 @@ class ComponentTestSetup : public QObject {
     Q_INVOKABLE QString screenshotPath(const QString &name) const {
         const auto directory = qEnvironmentVariable("NEKOTUNE_TEST_SCREENSHOT_DIR");
         return directory.isEmpty() ? QString() : directory + "/" + name + ".png";
+    }
+    Q_INVOKABLE QUrl convolutionFixture() const {
+        QFile wav(m_directory.filePath("Room & hall.wav"));
+        const auto bytes = QByteArray::fromHex("524946462600000057415645666d7420100000000100010080bb0000"
+                                               "00770100020010006461746102000000ff7f");
+        return wav.open(QIODevice::WriteOnly) && wav.write(bytes) == bytes.size()
+            ? QUrl::fromLocalFile(wav.fileName()) : QUrl{};
     }
     ComponentTestSetup() {
         registerExtensionQmlTypes();

@@ -70,7 +70,7 @@ class PullAudioStream final {
     std::vector<unsigned char> m_deviceQueue;
     std::size_t m_deviceOffset = 0, m_tail = 0, m_fadeIn = 0;
     std::size_t m_dspLatency = 0;
-    bool m_limiterEnabled = false, m_tailSubmitted = false;
+    bool m_limiterEnabled = false, m_ending = false, m_tailSubmitted = false;
     std::uint64_t m_generation = 0, m_submitted = 0, m_played = 0;
     std::atomic<bool> m_playing{false}, m_inputEnded{false}, m_drained{false}, m_capture{false};
     std::atomic<float> m_volume{1}, m_gainReduction{0};

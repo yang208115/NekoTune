@@ -1,6 +1,7 @@
 #include "audio_engine/apo_preset.h"
 #include "audio_engine/audio_output_device.h"
 #include "audio_engine/dsp_chain.h"
+#include "audio_engine/convolution.h"
 #include "audio_engine/ebu_r128.h"
 #include "audio_engine/pull_audio_stream.h"
 
@@ -11,6 +12,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <numbers>
@@ -784,6 +786,261 @@ void pullPlaybackClockAndDrain() {
     device.close();
 }
 
+std::vector<std::byte> impulseWave(std::span<const double> samples, unsigned channels = 1, unsigned bits = 32,
+                                   bool floating = true, int rate = Rate, bool extensible = false) {
+    std::vector<std::byte> bytes;
+    const auto tag = [&](std::string_view value) {
+        for (char c : value)
+            bytes.push_back(std::byte(c));
+    };
+    const auto le = [&](std::uint64_t value, unsigned count) {
+        for (unsigned i = 0; i < count; ++i)
+            bytes.push_back(std::byte((value >> (8 * i)) & 255));
+    };
+    const auto formatSize = extensible ? 40u : 16u;
+    const auto width = bits / 8;
+    const auto dataSize = samples.size() * width;
+    tag("RIFF"); le(4 + 8 + formatSize + 8 + dataSize + (dataSize & 1), 4); tag("WAVE");
+    tag("fmt "); le(formatSize, 4); le(extensible ? 0xfffe : floating ? 3 : 1, 2);
+    le(channels, 2); le(rate, 4); le(rate * channels * width, 4); le(channels * width, 2); le(bits, 2);
+    if (extensible) {
+        le(22, 2); le(bits, 2); le(0, 4);
+        le(floating ? 3 : 1, 4); le(0x00100000, 4); le(0xaa000080, 4); le(0x719b3800, 4);
+    }
+    tag("data"); le(dataSize, 4);
+    for (double sample : samples) {
+        if (floating)
+            le(bits == 64 ? std::bit_cast<std::uint64_t>(sample) : std::bit_cast<std::uint32_t>(float(sample)), width);
+        else
+            le(std::uint64_t(std::int64_t(std::ldexp(sample, int(bits) - 1))), width);
+    }
+    if (dataSize & 1)
+        le(0, 1);
+    return bytes;
+}
+
+void convolutionImpulseLatencyAndWaveFormats() {
+    DspChain chain;
+    chain.prepare(Rate, Block, 2);
+    RackSettings rack;
+    rack.convolution.enabled = true;
+    const auto unit = prepareImpulse(impulseWave(std::array{1.}), Rate, false, 0);
+    check(bool(unit.impulse), "prepare a unit pulse");
+    rack.convolution.impulse = unit.impulse;
+    check(chain.publish(rack), "enable convolution");
+    auto pcm = stereoTone(255, 1137, .3);
+    const auto dry = pcm;
+    render(chain, pcm, 2);
+    check(pcm == dry && chain.latencyFrames() == 0 && chain.convolutionTailFrames() == 0,
+          "unit IR reproduces each sample without latency");
+
+    std::array<double, 789> delayed{};
+    delayed.back() = 1;
+    const auto shifted = prepareImpulse(impulseWave(delayed), Rate, false, 0);
+    check(bool(shifted.impulse), "prepare a delayed unit pulse");
+    rack.convolution.impulse = shifted.impulse;
+    check(chain.publish(rack), "replace with delayed IR");
+    chain.reset();
+    auto signal = std::vector<float>(2150 * 2, 0);
+    std::copy(dry.begin(), dry.end(), signal.begin());
+    render(chain, signal, 2);
+    for (std::size_t i = 0; i < signal.size(); ++i) {
+        const std::size_t delay = (delayed.size() - 1) * 2;
+        const float expected = i >= delay && i - delay < dry.size() ? dry[i - delay] : 0;
+        check(std::abs(signal[i] - expected) < 2e-7f, "delayed impulse preserves waveform and encoded delay");
+    }
+    check(chain.latencyFrames() == 0 && chain.convolutionTailFrames() == delayed.size() - 1,
+          "encoded IR delay is included in the tail");
+
+    // These values are exactly representable in all five supported encodings.
+    Convolution module;
+    module.prepare(Rate, Block, 2);
+    for (const auto &[bits, floating] : {std::pair{16u, false}, {24u, false}, {32u, false}, {32u, true}, {64u, true}}) {
+        for (bool extensible : {false, true}) {
+            const auto wave = impulseWave(std::array{-.25}, 1, bits, floating, Rate, extensible);
+            const auto ir = prepareImpulse(wave, Rate, false, 0);
+            check(bool(ir.impulse), "accept PCM, IEEE Float and extensible WAV");
+            module.attach(ir.impulse.get(), 1);
+            std::array<float, 2> frame{.5f, -.5f};
+            module.processBlock(frame, 0, 1);
+            check(frame == std::array{-.125f, .125f}, "decode the exact signed waveform");
+        }
+    }
+    const auto trimmed = prepareImpulse(impulseWave(std::array{.25}), Rate, true, -6);
+    module.attach(trimmed.impulse.get(), .5f);
+    std::array<float, 2> frame{.5f, .25f};
+    module.processBlock(frame, 0, 1);
+    check(std::abs(frame[0] - .25 * (1 + std::pow(10., -.3))) < 1e-7, "normalize then apply trim and wet mix");
+
+    std::array<double, 2205> source{};
+    source[441] = .5;
+    const auto resampled = prepareImpulse(impulseWave(source, 1, 32, true, 44100), Rate, false, 0);
+    check(resampled.impulse && impulseFormat(*resampled.impulse).taps == 2400 &&
+          impulseFormat(*resampled.impulse).sampleRate == Rate, "IR converted to playback rate");
+    module.attach(resampled.impulse.get(), 1);
+    std::vector<float> pulse(2400 * 2, 0);
+    pulse.front() = 1;
+    module.processBlock(pulse, 0, 2400);
+    const auto maximum = std::max_element(pulse.begin(), pulse.end());
+    check(std::distance(pulse.begin(), maximum) == 960, "resampling preserves a 10 ms arrival");
+}
+
+void convolutionMatchesReferenceForAllLayouts() {
+    constexpr std::size_t samples = 1550, taps = 1103;
+    for (const auto paths : {1u, 2u, 4u}) {
+        std::vector<double> kernel(taps * paths);
+        for (std::size_t i = 0; i < taps; ++i)
+            for (unsigned p = 0; p < paths; ++p)
+                kernel[i * paths + p] = .01 * std::cos(double(i * (p + 2)) * .293) * std::exp(-double(i) / 480);
+        const auto ir = prepareImpulse(impulseWave(kernel, paths), Rate, false, 0);
+        check(bool(ir.impulse), "prepare multi-partition IR");
+        std::vector<float> pcm((samples + taps - 1) * 2);
+        for (std::size_t i = 0; i < samples; ++i) {
+            pcm[i * 2] = .3f * std::sin(i * .17);
+            pcm[i * 2 + 1] = .2f * std::cos(i * .707);
+        }
+        const auto input = pcm;
+        Convolution module;
+        module.prepare(Rate, Block, 2);
+        module.attach(ir.impulse.get(), 1);
+        for (std::size_t i = 0; i < pcm.size() / 2;) {
+            const auto count = std::min(pcm.size() / 2 - i, 1 + (i * 73 + 11) % 317);
+            module.processBlock(pcm, i, count);
+            i += count;
+        }
+        for (std::size_t i = 0; i < pcm.size() / 2; ++i) {
+            double left = 0, right = 0;
+            for (std::size_t k = 0; k < taps && k <= i; ++k) {
+                const float l = input[(i - k) * 2], r = input[(i - k) * 2 + 1];
+                const auto *h = kernel.data() + k * paths;
+                left += l * h[0] + (paths == 4 ? r * h[2] : 0);
+                right += r * h[paths - 1] + (paths == 4 ? l * h[1] : 0);
+            }
+            check(std::abs(left - pcm[2 * i]) < 2e-6 && std::abs(right - pcm[2 * i + 1]) < 2e-6,
+                  "frequency partitions agree with the linear reference across block boundaries");
+        }
+    }
+}
+
+void convolutionRejectsInvalidImpulseFiles() {
+    const auto valid = impulseWave(std::array{.5, .25});
+    for (std::size_t bytes = 0; bytes < valid.size(); ++bytes) {
+        const auto result = prepareImpulse(std::span(valid).first(bytes), Rate, false, 0);
+        check(!result.impulse && result.error == ImpulseError::InvalidWave, "reject every truncation");
+    }
+    auto bad = valid;
+    bad[32] = std::byte{2}; // blockAlign
+    check(prepareImpulse(bad, Rate, false, 0).error == ImpulseError::InvalidWave, "reject inconsistent block alignment");
+    bad = valid;
+    bad[0] = std::byte{'X'};
+    check(prepareImpulse(bad, Rate, false, 0).error == ImpulseError::InvalidWave, "reject a non-WAV signature");
+    bad = impulseWave(std::array{std::numeric_limits<double>::quiet_NaN()}, 1, 64);
+    check(prepareImpulse(bad, Rate, true, 0).error == ImpulseError::NonFinite, "reject NaN before normalization");
+    bad = impulseWave(std::array{std::numeric_limits<double>::infinity()});
+    check(prepareImpulse(bad, Rate, false, 0).error == ImpulseError::NonFinite, "reject IEEE infinity");
+    bad = impulseWave(std::array{.5, .5, .5}, 3);
+    check(prepareImpulse(bad, Rate, false, 0).error == ImpulseError::UnsupportedWave, "reject unsupported channel layout");
+    const auto longImpulse = impulseWave(std::vector<double>(MaxImpulseTaps + 1, .5));
+    check(prepareImpulse(longImpulse, Rate, false, 0).error == ImpulseError::TooLong, "reject too many source taps");
+    const auto tooLong = impulseWave(std::vector<double>(8000 * MaxImpulseSeconds + 1, .25), 1, 32, true, 8000);
+    check(prepareImpulse(tooLong, 8000, false, 0).error == ImpulseError::TooLong, "reject too many seconds at a low rate");
+    const auto upsampled = impulseWave(std::vector<double>(MaxImpulseTaps / 2 + 1, .5));
+    check(prepareImpulse(upsampled, 96000, false, 0).error == ImpulseError::TooLong, "enforce the post-SRC tap cap");
+    std::stop_source stop;
+    stop.request_stop();
+    check(prepareImpulse(valid, Rate, false, 0, stop.get_token()).error == ImpulseError::Cancelled,
+          "cancel before touching the WAV data");
+}
+
+void convolutionPublishesFromBackgroundWithoutRenderThreadReclamation() {
+    auto prepared = std::async(std::launch::async, [] {
+        std::vector<std::shared_ptr<const PreparedImpulse>> impulses;
+        for (double gain : {.25, .5, .75}) {
+            auto result = prepareImpulse(impulseWave(std::array{gain}), Rate, false, 0);
+            check(bool(result.impulse), "background preparation succeeds");
+            impulses.push_back(std::move(result.impulse));
+        }
+        return impulses;
+    });
+    const auto impulses = prepared.get();
+    const auto controller = std::this_thread::get_id();
+    std::atomic<bool> wrongThread = false;
+    std::atomic<int> reclaimed = 0;
+    DspChain chain;
+    chain.prepare(Rate, Block, 2);
+    RackSettings rack;
+    const auto publish = [&](const std::shared_ptr<const PreparedImpulse> &value) {
+        rack.convolution.impulse = {value.get(), [&reclaimed, &wrongThread, controller, value](const PreparedImpulse *) {
+            if (std::this_thread::get_id() != controller)
+                wrongThread.store(true);
+            ++reclaimed;
+        }};
+        rack.convolution.enabled = true;
+        check(chain.publish(rack), "publish impulse at runtime");
+    };
+    publish(impulses.front());
+    std::atomic<bool> running = true, started = false, invalid = false;
+    std::jthread renderThread([&](std::stop_token stop) {
+        std::array<float, Block * 2> frame;
+        while (running.load() && !stop.stop_requested()) {
+            frame.fill(.25f);
+            chain.processBlock(frame, 0, Block);
+            started.store(true);
+            for (float sample : frame)
+                if (!std::isfinite(sample) || sample < .06249f || sample > .25001f)
+                    invalid.store(true);
+        }
+    });
+    while (!started.load())
+        std::this_thread::yield();
+    for (unsigned i = 0; i < 250; ++i) {
+        publish(impulses[(i + 1) % impulses.size()]);
+        if (i % 3 == 0)
+            std::this_thread::yield();
+    }
+    running.store(false);
+    renderThread.join();
+    check(!invalid.load() && !wrongThread.load() && reclaimed.load() > 240,
+          "rapid publication stays bounded and releases prepared state on the control thread");
+    std::vector<float> settle(Rate / 10 * 2, .25f);
+    render(chain, settle, 2);
+    check(std::abs(settle.back() - .25f * .5f) < 1e-7, "latest prepared impulse eventually wins");
+
+    // Release the final read and exchange slots while the counters are alive.
+    rack.convolution = {};
+    check(chain.publish(rack), "clear prepared impulse");
+    render(chain, settle, 2);
+    rack.enabledEffects = EqualizerEffect;
+    rack.convolution = {impulses.front(), true, 1};
+    check(chain.publish(rack), "enable two reorderable modules");
+    render(chain, settle, 2);
+    std::swap(rack.order.front(), rack.order.back());
+    check(chain.publish(rack), "hot reorder convolution");
+    DspObservation observation;
+    chain.processBlock(settle, 0, settle.size() / 2, &observation);
+    check(observation.rack.route == chain.configuredRack().route && (observation.rack.route & 15) == 13,
+          "convolution follows the new rack order after crossfade");
+}
+
+void convolutionTailDrainsThroughPullStream() {
+    std::array<double, 401> kernel{};
+    kernel.back() = .5;
+    auto impulse = prepareImpulse(impulseWave(kernel), Rate, false, 0);
+    RackSettings rack;
+    rack.convolution = {impulse.impulse, true, 1};
+    PullAudioStream stream;
+    check(stream.prepare(Rate, 16, 12, 1, rack), "prepare stream with zero algorithmic IR latency");
+    stream.setPlaying(true);
+    const std::array<float, 2> input{.25f, -.25f};
+    check(stream.write(input, 1) == 1, "queue end pulse");
+    stream.finishInput(1);
+    std::array<float, 900> output{};
+    stream.pull(output);
+    check(std::abs(output[800] - .125f) < 1e-7f && std::abs(output[801] + .125f) < 1e-7f, "render the IR tail beyond input EOF");
+    check(stream.drained() && stream.audibleFrames() == kernel.size() && stream.dspLatency() == 0,
+          "drain waits for the IR tail and hardware buffering");
+}
+
 void pullSignalTelemetryObservesOutputAndClearsOnUnsubscribe() {
     PullAudioStream stream;
     std::array<float, 8> pcm{1.5f, -.5f, -.5f, .5f, .5f, .5f, -1.f, 1.f};
@@ -944,6 +1201,11 @@ int main() {
         ringConcurrentBlockTransfer();
         ringConcurrentGenerationChanges();
         pullPlaybackClockAndDrain();
+        convolutionImpulseLatencyAndWaveFormats();
+        convolutionMatchesReferenceForAllLayouts();
+        convolutionRejectsInvalidImpulseFiles();
+        convolutionPublishesFromBackgroundWithoutRenderThreadReclamation();
+        convolutionTailDrainsThroughPullStream();
         pullSignalTelemetryObservesOutputAndClearsOnUnsubscribe();
         protectionAndCompressorTelemetry();
         pullSeekResetsLimiterAndCapture();

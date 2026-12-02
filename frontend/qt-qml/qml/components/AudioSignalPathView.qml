@@ -60,8 +60,11 @@ ColumnLayout {
             + (gainText ? " · " + gainText : "")
     }
     function effectText(effect: string): string {
-        const name = t("audio_dsp_" + effect)
-        return modules[effect]?.clippingRisk ? name + " (" + t("audio_path_risk") + ")" : name
+        const status = modules[effect] || ({})
+        let name = t("audio_dsp_" + effect)
+        if (effect === "convolution" && status.taps > 0)
+            name += " · " + t("audio_convolution_path").arg(status.taps).arg(status.latency_frames)
+        return status.clippingRisk ? name + " (" + t("audio_path_risk") + ")" : name
     }
     function meterValue(id: string): real {
         if (id === "compressor_gr")

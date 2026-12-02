@@ -6,9 +6,9 @@
 namespace nekotune::audio {
 
 // Slots 1–7 are reserved for caller-supplied effects.
-enum class RackEffect : unsigned { Equalizer = 0, Compressor = 8, Crossfeed, StereoField, ChannelMatrix };
+enum class RackEffect : unsigned { Equalizer = 0, Compressor = 8, Crossfeed, StereoField, ChannelMatrix, Convolution };
 inline constexpr std::array BuiltinEffectOrder{RackEffect::Equalizer, RackEffect::Compressor, RackEffect::Crossfeed,
-                                               RackEffect::StereoField, RackEffect::ChannelMatrix};
+                                               RackEffect::StereoField, RackEffect::ChannelMatrix, RackEffect::Convolution};
 
 constexpr std::uint32_t effectBit(RackEffect effect) noexcept {
     return 1u << static_cast<unsigned>(effect);

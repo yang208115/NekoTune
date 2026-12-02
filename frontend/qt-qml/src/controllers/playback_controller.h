@@ -60,6 +60,8 @@ class PlaybackController final : public FeatureController {
     Q_INVOKABLE void setPlaybackRate(double value) { send("player.set_playback_rate", {{"rate", value}}); }
     Q_INVOKABLE void setAudioBackend(const QString &backend) { send("player.set_audio_backend", {{"backend", backend}}); }
     Q_INVOKABLE void setCrossfade(double seconds) { send("player.set_transition", {{"crossfade_seconds", seconds}}); }
+    Q_INVOKABLE void setConvolution(const QVariantMap &settings);
+    Q_INVOKABLE void chooseConvolutionFile(const QUrl &file);
     Q_INVOKABLE void setDspRack(const QVariantMap &settings);
     Q_INVOKABLE void setEqualizer(const QVariantMap &settings) { send("player.set_equalizer", QJsonObject::fromVariantMap(settings)); }
     Q_INVOKABLE void previewParametricEqualizer(const QVariantMap &parameters);
@@ -89,6 +91,7 @@ class PlaybackController final : public FeatureController {
     void songChanged();
     void audioSettingsChanged();
     void audioTelemetryChanged();
+    void convolutionEditFinished(const QString &error);
     void dspRackEditFinished(const QString &error);
     void equalizerEditFinished(int revision, const QString &error);
     void equalizerImportFinished(const QVariantMap &report, const QString &error);
@@ -102,7 +105,7 @@ class PlaybackController final : public FeatureController {
 
     QHash<QObject *, QMetaObject::Connection> m_telemetryViews;
     QVariantMap m_audioTelemetry;
-    quint64 m_telemetryRequest = 0;
+    quint64 m_telemetryRequest = 0, m_convolutionRequest = 0;
     bool m_acceptAudioTelemetry = false;
     QString m_playbackMode = "sequential";
     QVariantList m_shuffleStrategies{{QVariantMap{{"id", "shuffle_bag"}, {"name", "Shuffle bag"}}}};

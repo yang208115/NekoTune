@@ -6,6 +6,7 @@
 #include "infrastructure/lyrics/lyrics_storage.h"
 #include "infrastructure/playback/playback_backend_supervisor.h"
 #include "ipc/serialization/audio_serialization.h"
+#include "infrastructure/playback/impulse_file.h"
 #include "storage/resource_repository.h"
 #include <QSqlQuery>
 #include <QPointer>
@@ -71,7 +72,7 @@ BackendSession::BackendSession(std::unique_ptr<IPlaybackBackend> audio)
       m_audioSettings(*m_audio, m_player, savedAudioSettings(),
                       [](const AudioSettings &settings) {
                           return AppPaths::saveSetting("audio_engine", audioSettingsJson(settings));
-                      }),
+                      }, loadImpulseFile),
       m_lyrics(m_player, createLyrics()), m_covers(std::make_unique<LyricsStorage>()),
       m_collections(m_songs, m_queueRepository, m_playlistRepository, m_database, m_library, m_queue,
                     m_player, &m_music),
@@ -453,6 +454,7 @@ void BackendSession::shutdown() {
     m_stopped = true;
     m_maintenance.shutdown();
     m_loudness.cancel();
+    m_audioSettings.shutdown();
     // Finish decoder I/O before revoking the extension proxy's leased URLs.
     m_player.shutdown();
     m_extensionBackend.shutdown();
