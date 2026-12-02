@@ -42,6 +42,7 @@ GlassCard {
             music_sources: "cloud",
             queue: "playlist",
             lyrics: "lyrics",
+            audio_engine: "audio_engine",
             extensions: "extension",
             settings: "settings"
         }

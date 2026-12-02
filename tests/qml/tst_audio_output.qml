@@ -43,11 +43,12 @@ Rectangle {
         property real duration: 0
         property real position: 0
     }
-    Components.SettingsPanel {
+    Components.AudioEngineSettings {
         id: settings
         x: 20; y: 16; width: scene.width - 40; height: 580
-        client: null; translator: i18n; audioOutput: outputController
+        controller: null; translator: i18n; audioOutput: outputController
         connected: transport.connected
+        activeModule: "output"
     }
     Shell.BottomPlayer {
         id: bar

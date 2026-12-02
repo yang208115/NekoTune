@@ -40,22 +40,13 @@ Rectangle {
                       "source-missing": "wallpaper_theme_source_missing"}
         return keys[status] ? t(keys[status]) + (status === "error" && detail ? "\n" + detail : "") : ""
     }
-    component OptionCheck: CheckBox {
-        id: option
+    component OptionCheck: ToggleSwitch {
         Layout.fillWidth: true
         font.family: Theme.fontFamily
         font.pixelSize: Theme.fontBody
-        palette.highlight: Theme.accentPrimary
-        contentItem: Text {
-            text: option.text; font: option.font
-            textFormat: Text.PlainText; wrapMode: Text.Wrap
-            leftPadding: option.indicator ? option.indicator.width + option.spacing : 0
-            verticalAlignment: Text.AlignVCenter
-            color: option.enabled ? Theme.textPrimary : Theme.textDisabled
-        }
     }
     implicitHeight: content.implicitHeight + 36
-    radius: Theme.radiusMd; color: Theme.bgSurface; border.color: Theme.borderSubtle
+    radius: Theme.glassRadiusMd; color: Theme.glassSurface; border.color: Theme.glassBorder
     ColumnLayout {
         id: content
         anchors.fill: parent; anchors.margins: 18

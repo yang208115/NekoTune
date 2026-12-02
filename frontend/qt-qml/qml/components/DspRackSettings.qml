@@ -12,63 +12,130 @@ ColumnLayout {
     property var extensionDsp: ({})
     property var convolution: ({})
     property var convolutionStatus: ({})
-    property string selectedEffect: ""
+    property var signalPath: ({})
+    property bool managedByParent: false
     property bool pending: false
     property string errorText: ""
+    property bool isDefaultOrderOverride: false
+    property var orderOverride: null
+    property string selectedEffect: ""
+
+    signal toggleEffectRequested(string effectId, bool nextEnabled)
+    signal moveEffectRequested(int index, int step)
+    signal resetOrderRequested()
+    signal editEffectRequested(string effectId)
+
+    readonly property var builtinDefaultOrder: ["equalizer", "compressor", "crossfeed", "stereo_field", "channel_matrix", "convolution"]
     readonly property var nodes: extensionDsp.nodes || ({})
-    readonly property var order: extensionDsp.order || rack.order || ["equalizer", "compressor", "crossfeed", "stereo_field", "channel_matrix", "convolution"]
-    readonly property var numericFields: ({
-        compressor: [
-            ["threshold_db", -60, 0, -18, "dB"], ["ratio", 1, 20, 3, ""],
-            ["attack_ms", 0.1, 200, 10, "ms"], ["release_ms", 5, 2000, 100, "ms"],
-            ["knee_db", 0, 24, 6, "dB"], ["makeup_db", -12, 24, 0, "dB"], ["mix", 0, 1, 1, ""]
-        ],
-        crossfeed: [["amount", 0, 1, 0.3, ""], ["cutoff_hz", 20, 20000, 700, "Hz"]],
-        stereo_field: [["width", 0, 2, 1, ""], ["mid_db", -12, 12, 0, "dB"], ["side_db", -12, 12, 0, "dB"]]
+    readonly property var order: orderOverride !== null
+        ? orderOverride
+        : (extensionDsp.order || rack.order || ["equalizer", "compressor", "crossfeed", "stereo_field", "channel_matrix", "convolution"])
+    readonly property var computedDefaultOrder: {
+        const current = order || []
+        const result = []
+        for (const id of builtinDefaultOrder) {
+            if (current.indexOf(id) >= 0)
+                result.push(id)
+        }
+        for (const id of current) {
+            if (result.indexOf(id) < 0)
+                result.push(id)
+        }
+        return result
+    }
+    readonly property bool isDefaultOrder: managedByParent
+        ? isDefaultOrderOverride
+        : JSON.stringify(order) === JSON.stringify(computedDefaultOrder)
+
+    property bool localPending: false
+    property string localErrorText: ""
+    readonly property bool busy: managedByParent ? pending : localPending
+    readonly property string displayedError: managedByParent ? errorText : localErrorText
+
+    readonly property var subtitles: ({
+        equalizer: "audio_eq_subtitle",
+        compressor: "audio_compressor_subtitle",
+        crossfeed: "audio_crossfeed_subtitle",
+        stereo_field: "audio_stereo_field_subtitle",
+        channel_matrix: "audio_channel_matrix_subtitle",
+        convolution: "audio_convolution_subtitle"
     })
-    readonly property var matrixFields: ["mono", "swap", "mute_l", "mute_r", "invert_l", "invert_r"]
+
+    spacing: Theme.spaceMd
 
     function t(key) { return translator.text(key, translator.language) }
-    function parameter(effect, key, fallback) {
-        const value = (rack[effect] || {})[key]
-        return typeof value === "number" ? value : fallback
+    function padIndex(index) { return (index + 1 < 10 ? "0" : "") + (index + 1) }
+    function effectTitle(effectId) {
+        const node = nodes[effectId]
+        return node ? String(node.name || effectId) : t("audio_dsp_" + effectId)
     }
-    function isOn(effect) {
-        if (nodes[effect]) return Boolean(nodes[effect].requested_enabled ?? nodes[effect].enabled)
-        if (effect === "equalizer") return eqEnabled
-        if (effect === "convolution") return Boolean(convolution.enabled)
-        return Boolean((rack[effect] || {}).enabled)
+    function effectSubtitle(effectId) {
+        const node = nodes[effectId]
+        if (node) {
+            if (node.error)
+                return t(node.error)
+            const count = (node.parameters || []).length
+            return count > 0 ? t("audio_extension_dsp_subtitle").arg(count) : t("audio_extension_dsp_no_params")
+        }
+        if (effectId === "convolution" && convolutionStatus.taps > 0) {
+            return t("audio_convolution_format")
+                .arg(t("audio_convolution_layout_" + convolutionStatus.channels))
+                .arg(convolutionStatus.sample_rate)
+                .arg(convolutionStatus.taps)
+        }
+        return subtitles[effectId] ? t(subtitles[effectId]) : ""
     }
-    function submit(patch, external) {
-        if (!controller || !enabled || pending)
+    function isOn(effectId) {
+        if (nodes[effectId])
+            return Boolean(nodes[effectId].requested_enabled ?? nodes[effectId].enabled)
+        if (effectId === "equalizer")
+            return eqEnabled
+        if (effectId === "convolution")
+            return Boolean(convolution.enabled)
+        return Boolean((rack[effectId] || {}).enabled)
+    }
+    function canToggle(effectId) {
+        const node = nodes[effectId]
+        if (busy)
+            return false
+        if (node && node.error && !isOn(effectId))
+            return false
+        if (effectId === "convolution")
+            return Boolean(convolution.path) && convolutionStatus.state !== "loading"
+        return true
+    }
+    function submitLocal(patch, external) {
+        if (!controller || !enabled || localPending)
             return
-        errorText = ""
-        pending = true
+        localErrorText = ""
+        localPending = true
         if (external)
             controller.setExtensionDsp(patch)
         else
             controller.setDspRack(patch)
     }
-    function setParameter(effect, key, value) {
-        if (nodes[effect]) {
-            const values = {}
-            values[key] = value
-            submit({id: effect, parameters: values}, true)
+    function handleToggle(effectId, nextEnabled) {
+        if (managedByParent) {
+            toggleEffectRequested(effectId, nextEnabled)
             return
         }
-        const patch = {}
-        patch[effect] = {}
-        patch[effect][key] = value
-        submit(patch)
+        if (nodes[effectId])
+            submitLocal({id: effectId, enabled: nextEnabled}, true)
+        else if (effectId === "equalizer")
+            controller.setEqualizer({enabled: nextEnabled})
+        else if (effectId === "convolution")
+            controller.setConvolution({enabled: nextEnabled})
+        else {
+            const patch = {}
+            patch[effectId] = {enabled: nextEnabled}
+            submitLocal(patch, false)
+        }
     }
-    function fieldSpecs(effect) {
-        const node = nodes[effect]
-        if (node)
-            return node.parameters.map(parameter => ({effect: effect, spec:
-                [parameter.id, parameter.minimum, parameter.maximum, parameter.value, ""], label: parameter.name}))
-        return (numericFields[effect] || []).map(spec => ({effect: effect, spec: spec, label: t("audio_dsp_" + spec[0])}))
-    }
-    function moveEffect(index, step) {
+    function handleMove(index, step) {
+        if (managedByParent) {
+            moveEffectRequested(index, step)
+            return
+        }
         const updated = order.slice()
         const target = index + step
         if (target < 0 || target >= updated.length)
@@ -76,189 +143,398 @@ ColumnLayout {
         const moving = updated[index]
         updated[index] = updated[target]
         updated[target] = moving
-        submit({order: updated}, Boolean(Object.keys(nodes).length))
+        submitLocal({order: updated}, Boolean(Object.keys(nodes).length))
+    }
+    function handleResetOrder() {
+        if (managedByParent) {
+            resetOrderRequested()
+            return
+        }
+        submitLocal({order: computedDefaultOrder.slice()}, Boolean(Object.keys(nodes).length))
     }
 
     Connections {
-        target: root.controller
+        target: root.managedByParent ? null : root.controller
         ignoreUnknownSignals: true
         function onConvolutionEditFinished(error) {
             if (root.selectedEffect !== "convolution")
-                root.errorText = error ? root.t(error) : ""
+                root.localErrorText = error ? root.t(error) : ""
         }
         function onDspRackEditFinished(error) {
-            root.pending = false
-            root.errorText = error.startsWith("extension_dsp_") ? root.t(error) : error
+            root.localPending = false
+            root.localErrorText = error.startsWith("extension_dsp_") ? root.t(error) : error
         }
     }
 
-    Label {
-        text: root.t("audio_dsp_rack")
-        textFormat: Text.PlainText
-        color: Theme.textPrimary
-        font.pixelSize: Theme.fontDialogTitle
-    }
+    // Header: Kicker, heading, hint, and reset-order action
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: Theme.spaceMd
 
-    Repeater {
-        model: root.order
-        delegate: RowLayout {
-            id: row
-            required property int index
-            required property string modelData
-            readonly property var node: root.nodes[modelData] || null
+        ColumnLayout {
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            spacing: 4
 
-            CheckBox {
-                id: toggle
-                objectName: "dspToggle_" + row.modelData
-                text: row.node ? row.node.name : root.t("audio_dsp_" + row.modelData)
+            Label {
                 Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                contentItem: Label {
-                    text: toggle.text
+                text: root.t("audio_dsp_rack_kicker")
+                textFormat: Text.PlainText
+                font.pixelSize: Theme.fontCaption - 1
+                font.weight: Font.DemiBold
+                font.letterSpacing: 1.1
+                color: Theme.accentPrimary
+                elide: Text.ElideRight
+            }
+            Label {
+                Layout.fillWidth: true
+                text: root.t("audio_dsp_rack_heading")
+                textFormat: Text.PlainText
+                font.pixelSize: Theme.fontTitle - 2
+                font.weight: Font.DemiBold
+                color: Theme.textPrimary
+                wrapMode: Text.WordWrap
+            }
+            Label {
+                Layout.fillWidth: true
+                text: root.t("audio_dsp_rack_hint")
+                textFormat: Text.PlainText
+                font.pixelSize: Theme.fontCaption
+                color: Theme.textMuted
+                wrapMode: Text.WordWrap
+            }
+        }
+
+        TextButton {
+            id: resetBtn
+            objectName: "dspResetOrder"
+            Layout.alignment: Qt.AlignBottom
+            subtle: true
+            text: root.t("audio_dsp_rack_default_order")
+            enabled: !root.busy && !root.isDefaultOrder
+            cornerRadius: Theme.glassRadiusSm
+            leftPadding: Theme.spaceMd
+            rightPadding: Theme.spaceMd
+            Accessible.name: text
+            onClicked: root.handleResetOrder()
+            contentItem: RowLayout {
+                spacing: 6
+                opacity: resetBtn.enabled ? 1.0 : 0.55
+                Glyph {
+                    kind: "reset"
+                    size: 14
+                    color: Theme.textSecondary
+                }
+                Text {
+                    text: resetBtn.text
                     textFormat: Text.PlainText
-                    font: toggle.font
-                    color: Theme.textPrimary
-                    opacity: toggle.enabled ? 1 : 0.5
+                    font: resetBtn.font
+                    color: Theme.textSecondary
                     verticalAlignment: Text.AlignVCenter
-                    elide: Text.ElideRight
-                    leftPadding: toggle.mirrored ? 0 : (toggle.indicator?.width ?? 0) + toggle.spacing
-                    rightPadding: toggle.mirrored ? (toggle.indicator?.width ?? 0) + toggle.spacing : 0
                 }
-                checked: root.isOn(row.modelData)
-                enabled: !root.pending && (!row.node?.error || root.isOn(row.modelData)) && (row.modelData !== "convolution"
-                    || (Boolean(root.convolution.path) && root.convolutionStatus.state !== "loading"))
-                palette.windowText: Theme.textPrimary
-                Accessible.name: text
-                onClicked: {
-                    const next = checked
-                    checked = Qt.binding(() => root.isOn(row.modelData))
-                    if (row.node)
-                        root.submit({id: row.modelData, enabled: next}, true)
-                    else if (row.modelData === "equalizer")
-                        root.controller.setEqualizer({enabled: next})
-                    else if (row.modelData === "convolution")
-                        root.controller.setConvolution({enabled: next})
-                    else
-                        root.setParameter(row.modelData, "enabled", next)
-                }
-            }
-            TextButton {
-                objectName: "dspEdit_" + row.modelData
-                visible: row.node ? row.node.parameters.length > 0 : row.modelData !== "equalizer"
-                text: root.t(root.selectedEffect === row.modelData ? "audio_dsp_close" : "audio_dsp_edit")
-                subtle: true
-                Accessible.name: text + " " + toggle.text
-                onClicked: root.selectedEffect = root.selectedEffect === row.modelData ? "" : row.modelData
-            }
-            TextButton {
-                objectName: "dspUp_" + row.modelData
-                text: "↑"
-                subtle: true
-                enabled: !root.pending && row.index > 0
-                Accessible.name: root.t("audio_dsp_move_up") + " " + toggle.text
-                onClicked: root.moveEffect(row.index, -1)
-            }
-            TextButton {
-                objectName: "dspDown_" + row.modelData
-                text: "↓"
-                subtle: true
-                enabled: !root.pending && row.index + 1 < root.order.length
-                Accessible.name: root.t("audio_dsp_move_down") + " " + toggle.text
-                onClicked: root.moveEffect(row.index, 1)
             }
         }
     }
 
+    // Draggable-style card list of DSP processing stages
     ColumnLayout {
         Layout.fillWidth: true
-        visible: root.selectedEffect !== ""
-        Repeater {
-            model: root.fieldSpecs(root.selectedEffect)
-            delegate: RowLayout {
-                id: field
-                required property var modelData
-                readonly property string effect: modelData.effect
-                readonly property var spec: modelData.spec
-                readonly property string fieldKey: spec[0]
-                readonly property real saved: root.parameter(effect, fieldKey, spec[3])
-                Layout.fillWidth: true
-
-                Label {
-                    id: fieldLabel
-                    text: field.modelData.label
-                    textFormat: Text.PlainText
-                    color: Theme.textSecondary
-                    elide: Text.ElideRight
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                }
-                InputField {
-                    objectName: "dspNumber_" + field.fieldKey
-                    Layout.preferredWidth: 92
-                    horizontalAlignment: TextInput.AlignRight
-                    text: String(field.saved)
-                    readOnly: root.pending || Boolean(root.nodes[field.effect]?.error)
-                    validator: DoubleValidator {
-                        bottom: field.spec[1]; top: field.spec[2]
-                        decimals: root.nodes[field.effect] ? -1 : 3
-                        notation: root.nodes[field.effect] ? DoubleValidator.ScientificNotation : DoubleValidator.StandardNotation
-                        locale: "C"
-                    }
-                    Accessible.name: fieldLabel.text + (field.spec[4] ? " " + field.spec[4] : "")
-                    onEditingFinished: {
-                        const number = Number(text)
-                        if (acceptableInput && number !== field.saved)
-                            root.setParameter(field.effect, field.fieldKey, number)
-                        text = Qt.binding(() => String(field.saved))
-                    }
-                }
-                Label {
-                    Layout.preferredWidth: 28
-                    text: field.spec[4]
-                    textFormat: Text.PlainText
-                    color: Theme.textSecondary
-                }
-            }
-        }
+        spacing: Theme.spaceSm
 
         Repeater {
-            model: root.selectedEffect === "channel_matrix" ? root.matrixFields : []
-            delegate: CheckBox {
-                id: option
+            model: root.order
+            delegate: Rectangle {
+                id: card
+                required property int index
                 required property string modelData
-                readonly property bool saved: Boolean((root.rack.channel_matrix || {})[modelData])
-                objectName: "dspMatrix_" + modelData
-                text: root.t("audio_dsp_" + modelData)
-                checked: saved
-                enabled: !root.pending
-                palette.windowText: Theme.textPrimary
-                Accessible.name: text
-                onClicked: {
-                    const next = checked
-                    checked = Qt.binding(() => option.saved)
-                    root.setParameter("channel_matrix", option.modelData, next)
+                readonly property var node: root.nodes[modelData] || null
+                readonly property bool active: root.isOn(modelData)
+                readonly property bool hasFault: Boolean(node && node.error)
+
+                Layout.fillWidth: true
+                implicitHeight: Math.max(66, cardRow.implicitHeight + 20)
+                radius: Theme.glassRadiusMd
+                color: active
+                    ? Qt.rgba(Theme.accentPrimary.r, Theme.accentPrimary.g, Theme.accentPrimary.b, Theme.isDark ? 0.16 : 0.12)
+                    : Theme.glassSurface
+                border.width: 1
+                border.color: hasFault ? Theme.statusError
+                            : active ? Qt.rgba(Theme.accentPrimary.r, Theme.accentPrimary.g, Theme.accentPrimary.b, 0.55)
+                            : Theme.glassBorder
+
+                Behavior on color { ColorAnimation { duration: Theme.reducedMotion ? 0 : Theme.durationFast } }
+                Behavior on border.color { ColorAnimation { duration: Theme.reducedMotion ? 0 : Theme.durationFast } }
+
+                RowLayout {
+                    id: cardRow
+                    anchors.fill: parent
+                    anchors.leftMargin: 14
+                    anchors.rightMargin: 14
+                    anchors.topMargin: 10
+                    anchors.bottomMargin: 10
+                    spacing: Theme.spaceSm
+
+                    Glyph {
+                        kind: "drag_handle"
+                        size: 16
+                        color: Theme.textMuted
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    Label {
+                        Layout.preferredWidth: 26
+                        Layout.alignment: Qt.AlignVCenter
+                        text: root.padIndex(card.index)
+                        textFormat: Text.PlainText
+                        font.family: Theme.fontFamilyMonospace
+                        font.pixelSize: Theme.fontCaption
+                        font.weight: Font.Medium
+                        color: card.active ? Theme.accentPrimary : Theme.textMuted
+                        horizontalAlignment: Text.AlignHCenter
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.alignment: Qt.AlignVCenter
+                        spacing: 2
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: root.effectTitle(card.modelData)
+                            textFormat: Text.PlainText
+                            font.pixelSize: Theme.fontBody
+                            font.weight: Font.DemiBold
+                            color: Theme.textPrimary
+                            elide: Text.ElideRight
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: root.effectSubtitle(card.modelData)
+                            textFormat: Text.PlainText
+                            font.pixelSize: Theme.fontCaption
+                            color: card.hasFault ? Theme.statusError : Theme.textMuted
+                            elide: Text.ElideRight
+                        }
+                    }
+
+                    CheckBox {
+                        id: toggle
+                        objectName: "dspToggle_" + card.modelData
+                        Layout.alignment: Qt.AlignVCenter
+                        Layout.preferredWidth: 40
+                        Layout.minimumWidth: 40
+                        Layout.maximumWidth: 40
+                        implicitWidth: 40
+                        implicitHeight: 24
+                        padding: 0
+                        spacing: 0
+                        text: root.effectTitle(card.modelData)
+                        checked: card.active
+                        enabled: root.canToggle(card.modelData)
+                        Accessible.name: text
+                        contentItem: Label {
+                            width: 0
+                            height: 0
+                            visible: false
+                            text: toggle.text
+                            textFormat: Text.PlainText
+                        }
+                        indicator: Rectangle {
+                            x: (parent.width - width) / 2
+                            y: (parent.height - height) / 2
+                            width: 38
+                            height: 22
+                            radius: 11
+                            opacity: toggle.enabled ? 1.0 : 0.42
+                            color: toggle.checked ? Theme.accentPrimary : Theme.glassSurfaceHover
+                            border.width: 1
+                            border.color: toggle.activeFocus ? Theme.accentPrimary
+                                        : toggle.checked ? Theme.accentPrimary
+                                        : Theme.glassBorder
+                            Behavior on color { ColorAnimation { duration: Theme.reducedMotion ? 0 : Theme.durationFast } }
+
+                            Rectangle {
+                                x: toggle.checked ? parent.width - width - 3 : 3
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 16
+                                height: 16
+                                radius: 8
+                                color: toggle.checked ? Theme.textOnAccent : Theme.textSecondary
+                                Behavior on x { NumberAnimation { duration: Theme.reducedMotion ? 0 : Theme.durationFast; easing.type: Easing.OutCubic } }
+                            }
+                        }
+                        ToolTip.visible: hovered
+                        ToolTip.text: root.t("audio_dsp_enable_module") + " · " + toggle.text
+                        ToolTip.delay: 300
+                        onClicked: {
+                            const next = checked
+                            checked = Qt.binding(() => root.isOn(card.modelData))
+                            root.handleToggle(card.modelData, next)
+                        }
+                    }
+
+                    TextButton {
+                        objectName: "dspEdit_" + card.modelData
+                        Layout.alignment: Qt.AlignVCenter
+                        subtle: true
+                        cornerRadius: Theme.glassRadiusSm
+                        implicitHeight: 32
+                        leftPadding: 10
+                        rightPadding: 10
+                        text: root.t("audio_dsp_edit")
+                        Accessible.name: text + " " + toggle.text
+                        onClicked: {
+                            if (root.managedByParent)
+                                root.editEffectRequested(card.modelData)
+                            else
+                                root.selectedEffect = root.selectedEffect === card.modelData ? "" : card.modelData
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.alignment: Qt.AlignVCenter
+                        spacing: 4
+
+                        TextButton {
+                            id: upBtn
+                            objectName: "dspUp_" + card.modelData
+                            subtle: true
+                            cornerRadius: Theme.glassRadiusSm
+                            implicitWidth: 32
+                            implicitHeight: 32
+                            leftPadding: 0
+                            rightPadding: 0
+                            enabled: !root.busy && card.index > 0
+                            Accessible.name: root.t("audio_dsp_move_up") + " " + toggle.text
+                            ToolTip.visible: hovered
+                            ToolTip.text: root.t("audio_dsp_move_up")
+                            ToolTip.delay: 300
+                            onClicked: root.handleMove(card.index, -1)
+                            contentItem: Item {
+                                implicitWidth: 14
+                                implicitHeight: 14
+                                Glyph {
+                                    anchors.centerIn: parent
+                                    width: 14; height: 14; size: 14
+                                    kind: "arrow_up"
+                                    color: Theme.textPrimary
+                                    opacity: upBtn.enabled ? 1.0 : 0.36
+                                }
+                            }
+                        }
+
+                        TextButton {
+                            id: downBtn
+                            objectName: "dspDown_" + card.modelData
+                            subtle: true
+                            cornerRadius: Theme.glassRadiusSm
+                            implicitWidth: 32
+                            implicitHeight: 32
+                            leftPadding: 0
+                            rightPadding: 0
+                            enabled: !root.busy && card.index + 1 < root.order.length
+                            Accessible.name: root.t("audio_dsp_move_down") + " " + toggle.text
+                            ToolTip.visible: hovered
+                            ToolTip.text: root.t("audio_dsp_move_down")
+                            ToolTip.delay: 300
+                            onClicked: root.handleMove(card.index, 1)
+                            contentItem: Item {
+                                implicitWidth: 14
+                                implicitHeight: 14
+                                Glyph {
+                                    anchors.centerIn: parent
+                                    width: 14; height: 14; size: 14
+                                    kind: "arrow_down"
+                                    color: Theme.textPrimary
+                                    opacity: downBtn.enabled ? 1.0 : 0.36
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
-    IRConvolutionSettings {
+    // Fixed Output Safety Stage card
+    Rectangle {
+        id: safetySection
+        objectName: "dspFixedSafetySection"
         Layout.fillWidth: true
-        visible: root.selectedEffect === "convolution"
-        controller: root.controller
-        translator: root.translator
-        settings: root.convolution
-        status: root.convolutionStatus
+        implicitHeight: safetyRow.implicitHeight + 24
+        radius: Theme.glassRadiusMd
+        color: Qt.rgba(Theme.statusSuccess.r, Theme.statusSuccess.g, Theme.statusSuccess.b, Theme.isDark ? 0.14 : 0.10)
+        border.width: 1
+        border.color: Qt.rgba(Theme.statusSuccess.r, Theme.statusSuccess.g, Theme.statusSuccess.b, 0.35)
+
+        readonly property var rackPath: root.signalPath.rack || ({})
+        readonly property var outputPath: root.signalPath.output || ({})
+        readonly property var headroomPath: rackPath.headroom || ({})
+        readonly property var limiterPath: rackPath.limiter || ({})
+
+        RowLayout {
+            id: safetyRow
+            anchors.fill: parent
+            anchors.margins: 14
+            spacing: Theme.spaceMd
+
+            Glyph {
+                Layout.alignment: Qt.AlignTop
+                Layout.topMargin: 2
+                kind: "lock"
+                size: 18
+                color: Theme.statusSuccess
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                spacing: 4
+
+                Label {
+                    Layout.fillWidth: true
+                    text: root.t("audio_dsp_fixed_safety_title")
+                    textFormat: Text.PlainText
+                    font.pixelSize: Theme.fontBody
+                    font.weight: Font.DemiBold
+                    color: Theme.statusSuccess
+                    wrapMode: Text.WordWrap
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: root.t("audio_dsp_fixed_safety_desc")
+                    textFormat: Text.PlainText
+                    font.pixelSize: Theme.fontCaption
+                    color: Theme.textSecondary
+                    wrapMode: Text.WordWrap
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: Boolean(safetySection.outputPath.sample_rate > 0)
+                    text: visible ? root.t("audio_path_protection")
+                        .arg(safetySection.headroomPath.active
+                             ? Number(safetySection.headroomPath.gain_db || 0).toFixed(1) + " dB"
+                             : root.t("audio_replay_off"))
+                        .arg(safetySection.limiterPath.active && safetySection.outputPath.callback_sample_rate > 0
+                             ? root.t("audio_path_lookahead").arg((1000 * Number(root.signalPath.limiter_lookahead_frames || 0) / safetySection.outputPath.callback_sample_rate).toFixed(1))
+                             : root.t("audio_replay_off")) : ""
+                    textFormat: Text.PlainText
+                    font.pixelSize: Theme.fontCaption
+                    color: Theme.statusSuccess
+                    wrapMode: Text.WordWrap
+                }
+            }
+        }
     }
 
     Label {
         objectName: "dspRackError"
         Layout.fillWidth: true
-        visible: root.errorText !== ""
-        text: root.errorText
+        visible: root.displayedError !== ""
+        text: root.displayedError
         textFormat: Text.PlainText
         wrapMode: Text.WordWrap
-        color: Theme.textPrimary
+        color: Theme.statusError
     }
 }

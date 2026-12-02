@@ -70,14 +70,12 @@ Item {
                     TextButton { text: "中文"; subtle: root.translator.language !== "zh"; onClicked: root.translator.language = "zh" }
                     TextButton { text: "English"; subtle: root.translator.language !== "en"; onClicked: root.translator.language = "en" }
                 }
-                CheckBox {
+                ToggleSwitch {
                     objectName: "closeToTrayCheckBox"
                     Layout.fillWidth: true
                     visible: root.desktop !== null
                     text: root.t("close_to_tray")
                     font.pixelSize: Theme.fontBody
-                    palette.windowText: Theme.textPrimary
-                    palette.highlight: Theme.accentPrimary
                     checked: root.desktop ? root.desktop.closeToTray : false
                     onClicked: if (root.desktop) root.desktop.closeToTray = checked
                     Accessible.name: text
@@ -93,14 +91,6 @@ Item {
             }
         }
 
-        AudioEngineSettings {
-            Layout.fillWidth: true
-            visible: root.shows("playback") && root.playback !== null && Boolean(root.playback.audioSettings) && Object.keys(root.playback.audioSettings).length > 0
-            controller: root.playback
-            translator: root.translator
-            viewport: settingsScroll.contentItem as Flickable
-            enabled: root.connected
-        }
         LibraryStorageSettings {
             Layout.fillWidth: true
             visible: root.shows("library") && root.storage !== null
@@ -124,40 +114,6 @@ Item {
             translator: root.translator
         }
 
-        Rectangle {
-            objectName: "playbackRateSection"
-            Layout.fillWidth: true
-            visible: root.shows("playback") && root.playback !== null
-            implicitHeight: rateSettings.implicitHeight + 36
-            radius: Theme.glassRadiusMd; color: Theme.glassSurface; border.color: Theme.glassBorder
-            ColumnLayout {
-                id: rateSettings
-                anchors.fill: parent; anchors.margins: 18; spacing: Theme.spaceMd
-                RowLayout {
-                    Layout.fillWidth: true
-                    Label { Layout.fillWidth: true; text: root.t("playback_rate"); color: Theme.textPrimary; font.pixelSize: Theme.fontDialogTitle }
-                    PlaybackRateButton {
-                        translator: root.translator
-                        playbackRate: root.playback ? root.playback.playbackRate : 1.0
-                        enabled: root.connected && root.playback !== null && root.playback.playbackRateSupported
-                        onRateRequested: rate => root.playback.setPlaybackRate(rate)
-                    }
-                    TextButton {
-                        objectName: "resetPlaybackRateButton"
-                        text: root.t("playback_rate_reset")
-                        subtle: true
-                        enabled: root.connected && root.playback !== null
-                        onClicked: root.playback.setPlaybackRate(1.0)
-                    }
-                }
-                Label {
-                    Layout.fillWidth: true
-                    text: root.t(root.playback && root.playback.playbackRateSupported ? "playback_rate_hint" : "playback_rate_unavailable")
-                    color: Theme.textMuted; font.pixelSize: Theme.fontCaption; wrapMode: Text.WordWrap
-                }
-            }
-        }
-
         TextButton {
             objectName: "appearanceSettingsButton"
             Layout.fillWidth: true
@@ -165,23 +121,6 @@ Item {
             text: root.t("appearance") + "  ›"
             subtle: true
             onClicked: root.appearanceRequested()
-        }
-
-        Rectangle {
-            Layout.fillWidth: true
-            visible: root.shows("playback") && root.audioOutput !== null
-            implicitHeight: outputSettings.implicitHeight + 36
-            radius: Theme.glassRadiusMd; color: Theme.glassSurface; border.color: Theme.glassBorder
-            ColumnLayout {
-                id: outputSettings
-                anchors.fill: parent; anchors.margins: 18; spacing: Theme.spaceMd
-                Label { text: root.t("audio_output"); color: Theme.textPrimary; font.pixelSize: Theme.fontDialogTitle }
-                AudioOutputPicker {
-                    objectName: "settingsAudioOutputPicker"
-                    Layout.fillWidth: true
-                    controller: root.audioOutput; translator: root.translator; connected: root.connected
-                }
-            }
         }
 
         ColumnLayout {
@@ -222,7 +161,12 @@ Item {
             text: root.databasePath
             readOnly: true; selectByMouse: true; wrapMode: TextEdit.WrapAnywhere
             color: Theme.textMuted; font.pixelSize: Theme.fontCaption
-            background: Rectangle { color: Theme.bgSurface; radius: Theme.radiusSm }
+            background: Rectangle {
+                color: Theme.glassSurface
+                radius: Theme.glassRadiusSm
+                border.width: 1
+                border.color: Theme.glassBorderSubtle
+            }
             Accessible.name: root.t("database")
         }
     }

@@ -202,9 +202,8 @@ ColumnLayout {
                 editor.edit(next)
             }
         }
-        CheckBox {
+        ToggleSwitch {
             text: editor.t("audio_eq_headroom"); checked: editor.working.auto_headroom
-            palette.windowText: Theme.textPrimary
             onClicked: {
                 const next = editor.copy(editor.working)
                 next.auto_headroom = checked
@@ -271,10 +270,9 @@ ColumnLayout {
                 onCommitted: value => editor.editBand("gain_db", value)
             }
         }
-        CheckBox {
+        ToggleSwitch {
             objectName: "parametricEqBandEnabled"
             text: editor.t("audio_eq_filter_enabled"); checked: !!editor.selected && editor.selected.enabled
-            palette.windowText: Theme.textPrimary
             onClicked: editor.editBand("enabled", checked)
         }
     }

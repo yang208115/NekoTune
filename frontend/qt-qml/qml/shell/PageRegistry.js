@@ -6,6 +6,7 @@
 // Debug pages require explicit runtime enablement before navigation.
 // Registered QML sources must also appear in the resource manifest.
 var pages = [
+    {id: "audio_engine", title: "audio_engine", source: "pages/AudioEnginePage.qml", group: "utility"},
     {id: "extensions", title: "extensions", source: "pages/ExtensionsPage.qml", group: "utility"},
     {id: "home", title: "home", source: "pages/HomePage.qml", group: "primary"},
     {id: "history", title: "history", source: "pages/HistoryPage.qml", group: "secondary"},

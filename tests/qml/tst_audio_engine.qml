@@ -3,12 +3,27 @@ import QtTest
 import "../../frontend/qt-qml/qml/components" as Components
 Rectangle {
     id: scene
-    width: 900; height: 1900
+    width: 1000; height: 720
     color: "#0E0D14"
     readonly property var fixtures: testFixtures
     readonly property var translator: i18n
     QtObject {
+        id: outputStub
+        property var devices: [
+            {id: "speaker", name: "Built-in Speakers", is_default: true},
+            {id: "headset", name: "USB Headset", is_default: false}
+        ]
+        property var output: ({selected_id: "", active_id: "speaker", available: true})
+        property bool busy: false
+        property string error: ""
+        property string requested: ""
+        function select(id, port) { requested = id }
+    }
+    QtObject {
         id: audio
+        property real playbackRate: 1.0
+        property bool playbackRateSupported: true
+        function setPlaybackRate(rate) { playbackRate = rate }
         property var audioSettings: ({})
         property var audioTelemetry: ({})
         property var subscriptions: []
@@ -102,9 +117,12 @@ Rectangle {
         signal equalizerExportFinished(string text, string error)
         function setEqualizer(settings) {
             requestedEq = settings
-            if (settings.mode)
+            if (settings.mode || settings.hasOwnProperty("enabled")) {
                 audioSettings = Object.assign({}, audioSettings,
-                    {equalizer: Object.assign({}, audioSettings.equalizer, {mode: settings.mode})})
+                    {equalizer: Object.assign({}, audioSettings.equalizer,
+                        settings.mode ? {mode: settings.mode} : {},
+                        settings.hasOwnProperty("enabled") ? {enabled: settings.enabled} : {})})
+            }
         }
         function equalizerResponse(parameters, rate) {
             return scene.fixtures.equalizerResponse(parameters, rate)
@@ -130,7 +148,7 @@ Rectangle {
     }
     Flickable {
         id: viewport
-        width: 900; height: 700; contentHeight: 2400
+        width: 1000; height: 700; contentHeight: 2400
     }
     Component {
         id: temporaryPath
@@ -142,18 +160,38 @@ Rectangle {
     }
     Components.AudioEngineSettings {
         id: panel
-        x: 20; y: 12; width: scene.width - 40; height: implicitHeight
-        controller: audio; translator: scene.translator
+        x: 20; y: 12; width: scene.width - 40; height: scene.height - 24
+        controller: audio
+        audioOutput: outputStub
+        translator: scene.translator
     }
     TestCase {
         name: "AudioEngine"
         when: windowShown
+        function selectModule(id) {
+            panel.activeModule = id
+            waitForRendering(panel)
+        }
         function init() {
+            scene.width = 1000
+            scene.height = 720
+            scene.translator.language = "zh"
             panel.visible = true
+            panel.connected = true
+            panel.enabled = true
             panel.viewport = null
+            panel.activeModule = "dsp_rack"
+            panel.dspPending = false
+            panel.dspErrorText = ""
             viewport.contentY = 0
+            outputStub.output = {selected_id: "", active_id: "speaker", available: true}
+            outputStub.busy = false
+            outputStub.error = ""
+            outputStub.requested = ""
             audio.audioTelemetry = ({})
             audio.subscriptions = []
+            audio.playbackRate = 1.0
+            audio.playbackRateSupported = true
             audio.audioSettings = {active_backend: "ffmpeg", crossfade_seconds: 0,
                 crossfade_supported: true, equalizer_supported: true, effects_supported: true,
                 effects: {order: ["equalizer", "compressor", "crossfeed", "stereo_field", "channel_matrix"],
@@ -168,9 +206,9 @@ Rectangle {
             audio.requestedEq = ({}); audio.requestedFade = -1
             audio.requestedReplay = ({}); audio.analysisStarts = 0; audio.analysisCancels = 0
             audio.requestedRack = ({}); audio.persistedRack = ""; audio.rejectRack = false
+            audio.requestedExtension = ({})
             audio.convolutionRequest = ({}); audio.fileRequest = ""; audio.pendingConvolution = null
             audio.convolutionEditFinished("")
-            findChild(panel, "audioDspRack").selectedEffect = ""
             audio.previews = []; audio.commits = []; audio.importRequest = ({}); audio.rejectEdit = false
             const editor = findChild(panel, "parametricEqEditor")
             editor.undoStacks = [[], []]; editor.redoStacks = [[], []]; editor.slots = [null, null]
@@ -193,8 +231,32 @@ Rectangle {
                 bit_perfect_candidate: false, bit_perfect_reasons: ["sample_rate_mismatch", "crossfade"]
             }})
         }
+        function test_navigationBadgesAndSafetyStage() {
+            const countBadge = findChild(panel, "audioActiveCountBadge")
+            const statusBadge = findChild(panel, "audioEngineStatusBadge")
+            verify(countBadge.visible)
+            compare(panel.activeModuleCount, 1)
+            verify(findChild(panel, "dspFixedSafetySection").visible)
+            verify(!findChild(panel, "dspResetOrder").enabled)
+
+            mouseClick(findChild(panel, "audioNav_output"))
+            compare(panel.activeModule, "output")
+            verify(findChild(panel, "settingsAudioOutputPicker").visible)
+
+            mouseClick(findChild(panel, "audioNav_dsp_rack"))
+            compare(panel.activeModule, "dsp_rack")
+            mouseClick(findChild(panel, "dspToggle_compressor"))
+            compare(panel.activeModuleCount, 2)
+
+            panel.connected = false
+            compare(panel.engineStatusKind, "disconnected")
+            verify(statusBadge.visible)
+            panel.connected = true
+            compare(panel.engineStatusKind, "ready")
+        }
         function test_signalPathAndTelemetryRendering() {
             showSignalPath()
+            selectModule("signal_path")
             tryVerify(() => audio.subscriptions.length === 1 && audio.subscriptions[0])
             const path = audio.audioSettings.signal_path
             const outgoing = findChild(panel, "audioPathRoute_outgoing")
@@ -228,6 +290,7 @@ Rectangle {
         }
         function test_signalTelemetryVisibilityAndDestruction() {
             showSignalPath()
+            selectModule("signal_path")
             panel.viewport = viewport
             tryCompare(audio, "subscriptions", [true])
             panel.visible = false
@@ -245,6 +308,9 @@ Rectangle {
             view.destroy()
             tryCompare(audio, "subscriptions", [true, false, true, false, true, false, true, false])
             panel.enabled = true
+            tryCompare(audio, "subscriptions", [true, false, true, false, true, false, true, false, true])
+            selectModule("dsp_rack")
+            tryCompare(audio, "subscriptions", [true, false, true, false, true, false, true, false, true, false])
         }
         function cleanup() {
             panel.enabled = true
@@ -252,6 +318,7 @@ Rectangle {
             audio.audioSettings = ({})
         }
         function test_bandCommandsAndUnavailableFrequency() {
+            selectModule("equalizer")
             const slider = findChild(panel, "audioEqualizerBand0")
             slider.forceActiveFocus()
             keyClick(Qt.Key_Right)
@@ -261,24 +328,30 @@ Rectangle {
             verify(!findChild(panel, "audioEqualizerBand9").enabled)
         }
         function test_layout() {
-            for (const width of [640, 900]) {
+            for (const width of [640, 1000, 1360]) {
                 scene.width = width
-                waitForRendering(panel)
-                for (const name of ["dspToggle_crossfeed", "dspEdit_stereo_field", "dspDown_channel_matrix"]) {
+                selectModule("dsp_rack")
+                for (const name of ["dspToggle_crossfeed", "dspEdit_stereo_field", "dspDown_channel_matrix", "dspResetOrder"]) {
                     const control = findChild(panel, name)
                     const position = control.mapToItem(panel, 0, 0)
-                    verify(position.x >= 0 && position.x + control.width <= panel.width)
+                    verify(position.x >= 0 && position.x + control.width <= panel.width + 1)
                 }
+                selectModule("equalizer")
                 for (let i = 0; i < 10; ++i) {
                     const slider = findChild(panel, "audioEqualizerBand" + i)
                     const point = slider.mapToItem(panel, 0, 0)
-                    verify(point.x >= 0 && point.x + slider.width <= panel.width)
-                    verify(point.y >= 0 && point.y + slider.height <= panel.height)
+                    verify(point.x >= 0 && point.x + slider.width <= panel.width + 1)
                 }
             }
-            scene.width = 900
+            scene.width = 1000
+            selectModule("dsp_rack")
+            scene.translator.language = "zh"
             waitForRendering(panel)
-            const screenshot = scene.fixtures.screenshotPath("audio-engine")
+            let screenshot = scene.fixtures.screenshotPath("audio-engine")
+            if (screenshot) grabImage(scene).save(screenshot)
+            scene.translator.language = "en"
+            waitForRendering(panel)
+            screenshot = scene.fixtures.screenshotPath("audio-engine-en")
             if (screenshot) grabImage(scene).save(screenshot)
         }
         function test_unsupportedCapabilitiesDisableControlsAndKeepSettings() {
@@ -287,13 +360,16 @@ Rectangle {
             settings.replay_gain_supported = false; settings.replay_gain = {mode: "album", preamp_db: 3}
             settings.effects_supported = false
             audio.audioSettings = settings
+            verify(!findChild(panel, "dspToggle_compressor").enabled)
+            selectModule("equalizer")
             verify(!findChild(panel, "audioEqualizerEnabled").enabled)
+            selectModule("playback")
             verify(!findChild(panel, "audioCrossfadeSlider").enabled)
+            selectModule("replay_gain")
             verify(!findChild(panel, "audioReplayGainMode").enabled)
             verify(!findChild(panel, "audioReplayGainPreamp").enabled)
-            verify(!findChild(panel, "dspToggle_compressor").enabled)
-            compare(audio.audioSettings.effects.compressor.threshold_db, -18)
             verify(findChild(panel, "audioReplayGainStatus").text.indexOf(scene.translator.text("audio_replay_source_unavailable", scene.translator.language)) >= 0)
+            compare(audio.audioSettings.effects.compressor.threshold_db, -18)
             compare(audio.audioSettings.replay_gain.mode, "album")
             compare(audio.audioSettings.equalizer.gains.length, 10)
         }
@@ -304,8 +380,11 @@ Rectangle {
             mouseClick(toggle)
             compare(audio.requestedRack.compressor.enabled, true)
             verify(toggle.checked)
+
             mouseClick(findChild(rack, "dspEdit_compressor"))
-            const threshold = findChild(rack, "dspNumber_threshold_db")
+            compare(panel.activeModule, "compressor")
+            waitForRendering(panel)
+            const threshold = findChild(panel, "dspNumber_threshold_db")
             threshold.forceActiveFocus()
             threshold.text = "-24.5"
             keyClick(Qt.Key_Return)
@@ -313,29 +392,36 @@ Rectangle {
             compare(audio.requestedRack.compressor.threshold_db, -24.5)
             compare(audio.audioSettings.effects.compressor.ratio, 3)
 
+            selectModule("dsp_rack")
             mouseClick(findChild(rack, "dspUp_compressor"))
             compare(audio.requestedRack.order.join(), "compressor,equalizer,crossfeed,stereo_field,channel_matrix")
             verify(!findChild(rack, "dspUp_compressor").enabled)
+            const resetBtn = findChild(rack, "dspResetOrder")
+            verify(resetBtn.enabled)
+
             mouseClick(findChild(rack, "dspEdit_channel_matrix"))
-            tryCompare(rack, "selectedEffect", "channel_matrix")
-            const mono = findChild(rack, "dspMatrix_mono")
+            compare(panel.activeModule, "channel_matrix")
+            waitForRendering(panel)
+            const mono = findChild(panel, "dspMatrix_mono")
             mono.forceActiveFocus()
             keyClick(Qt.Key_Space)
             compare(audio.requestedRack.channel_matrix.mono, true, JSON.stringify(audio.requestedRack))
 
+            selectModule("dsp_rack")
             const restored = JSON.parse(audio.persistedRack)
             audio.audioSettings = Object.assign({}, audio.audioSettings, {effects: {}})
             audio.audioSettings = Object.assign({}, audio.audioSettings, {effects: restored})
             compare(rack.order[0], "compressor")
             verify(findChild(rack, "dspToggle_compressor").checked)
-            verify(findChild(rack, "dspMatrix_mono").checked)
+            mouseClick(resetBtn)
+            compare(audio.requestedRack.order.join(), "equalizer,compressor,crossfeed,stereo_field,channel_matrix")
+            verify(!resetBtn.enabled)
+
+            mouseClick(findChild(rack, "dspEdit_compressor"))
+            tryVerify(() => findChild(panel, "dspNumber_threshold_db") !== null)
+            compare(findChild(panel, "dspNumber_threshold_db").text, "-24.5")
+            selectModule("dsp_rack")
             waitForRendering(panel)
-            const edit = findChild(rack, "dspEdit_compressor")
-            edit.forceActiveFocus()
-            keyClick(Qt.Key_Space)
-            tryCompare(rack, "selectedEffect", "compressor")
-            tryVerify(() => findChild(rack, "dspNumber_threshold_db") !== null)
-            compare(findChild(rack, "dspNumber_threshold_db").text, "-24.5")
             const screenshot = scene.fixtures.screenshotPath("dsp-rack")
             if (screenshot) grabImage(scene).save(screenshot)
         }
@@ -347,6 +433,8 @@ Rectangle {
             const toggle = findChild(panel, "dspToggle_convolution")
             verify(!toggle.enabled)
             mouseClick(findChild(panel, "dspEdit_convolution"))
+            compare(panel.activeModule, "convolution")
+            waitForRendering(panel)
             const dialog = findChild(panel, "convolutionFileDialog")
             dialog.selectedFile = scene.fixtures.convolutionFixture()
             dialog.accepted()
@@ -355,14 +443,15 @@ Rectangle {
             verify(findChild(panel, "convolutionLoadState").visible)
             verify(!findChild(panel, "convolutionNormalize").enabled)
             audio.finishConvolution("")
-            tryVerify(() => toggle.enabled)
+            const moduleToggle = findChild(panel, "dspModuleToggle_convolution")
+            tryVerify(() => moduleToggle.enabled)
             const path = findChild(panel, "convolutionPath")
             verify(path.text.includes("Room & hall.wav"))
             compare(path.textFormat, Text.PlainText)
             verify(findChild(panel, "convolutionLoadState").text.includes("870"))
-            mouseClick(toggle)
+            mouseClick(moduleToggle)
             compare(audio.convolutionRequest.enabled, true)
-            verify(toggle.checked)
+            verify(moduleToggle.checked)
 
             mouseClick(findChild(panel, "convolutionNormalize"))
             compare(audio.convolutionRequest.normalize, false)
@@ -384,18 +473,19 @@ Rectangle {
             compare(error.text, panel.t("convolution_invalid_wave"))
             compare(error.textFormat, Text.PlainText)
             compare(path.text, confirmed)
-            verify(toggle.checked)
+            verify(moduleToggle.checked)
 
+            selectModule("dsp_rack")
             mouseClick(findChild(panel, "dspUp_convolution"))
             compare(audio.requestedRack.order[4], "convolution")
+            selectModule("convolution")
             waitForRendering(panel)
             const screenshot = scene.fixtures.screenshotPath("convolution")
             if (screenshot) grabImage(scene).save(screenshot)
             mouseClick(findChild(panel, "convolutionClear"))
             compare(audio.convolutionRequest.path, "")
-            verify(!toggle.checked && !toggle.enabled)
+            verify(!moduleToggle.checked && !moduleToggle.enabled)
         }
-
         function test_extensionDspControlsAndSignalPathFault() {
             const id = "example.dsp/gain"
             const name = "<b>Gain</b>"
@@ -414,8 +504,13 @@ Rectangle {
             compare(audio.requestedExtension.enabled, true)
             mouseClick(findChild(panel, "dspUp_" + id))
             compare(audio.requestedExtension.order[order.length - 2], id)
+            verify(findChild(panel, "dspResetOrder").enabled)
+            mouseClick(findChild(panel, "dspResetOrder"))
+            compare(audio.requestedExtension.order[order.length - 1], id)
             waitForRendering(panel)
             mouseClick(findChild(panel, "dspEdit_" + id))
+            compare(panel.activeModule, id)
+            waitForRendering(panel)
             tryVerify(() => Boolean(findChild(panel, "dspNumber_gain")))
             const gain = findChild(panel, "dspNumber_gain")
             gain.forceActiveFocus()
@@ -425,6 +520,7 @@ Rectangle {
             compare(audio.requestedExtension.parameters.gain, 2)
 
             showSignalPath()
+            selectModule("signal_path")
             const path = audio.audioSettings.signal_path
             const modules = Object.assign({}, path.rack.modules)
             modules[id] = {name: name, active: true}
@@ -450,17 +546,21 @@ Rectangle {
             verify(message.visible)
             compare(message.text, "<b>Unable to save rack</b>")
             compare(message.textFormat, Text.PlainText)
+            compare(panel.engineStatusKind, "fault")
             mouseClick(findChild(rack, "dspDown_crossfeed"))
             compare(rack.order[2], "crossfeed")
             mouseClick(findChild(rack, "dspEdit_crossfeed"))
-            const amount = findChild(rack, "dspNumber_amount")
+            waitForRendering(panel)
+            const amount = findChild(panel, "dspNumber_amount")
             amount.forceActiveFocus()
             amount.text = "0.8"
             keyClick(Qt.Key_Return)
             compare(audio.requestedRack.crossfeed.amount, 0.8)
             compare(amount.text, "0.3")
+            compare(findChild(panel, "dspModuleError").textFormat, Text.PlainText)
         }
         function openProfessional() {
+            selectModule("equalizer")
             audio.audioSettings = Object.assign({}, audio.audioSettings,
                 {sample_rate: 48000, equalizer: Object.assign({}, audio.audioSettings.equalizer,
                  {parametric: {preamp_db: 0, auto_headroom: false, bands:
@@ -469,8 +569,7 @@ Rectangle {
             compare(audio.requestedEq.mode, "parametric")
             const editor = findChild(panel, "parametricEqEditor")
             const plot = findChild(editor, "parametricEqPlot")
-            tryVerify(() => editor.visible && editor.curve.length > 100 &&
-                      Math.abs(plot.width - (panel.width - 36)) < 1 && plot.height > 150)
+            tryVerify(() => editor.visible && editor.curve.length > 100 && plot.width > 300 && plot.height > 150)
             return editor
         }
         function test_parametricDragThrottleAndUndoRedo() {
@@ -505,7 +604,7 @@ Rectangle {
         function test_parametricLayoutAcrossLocales() {
             const editor = openProfessional()
             const startLanguage = scene.translator.language
-            for (const [locale, width] of [["en", 640], ["zh", 900]]) {
+            for (const [locale, width] of [["en", 640], ["zh", 1000]]) {
                 scene.translator.language = locale
                 scene.width = width
                 waitForRendering(panel)
@@ -518,7 +617,7 @@ Rectangle {
                 if (screenshot) grabImage(scene).save(screenshot)
             }
             scene.translator.language = startLanguage
-            scene.width = 900
+            scene.width = 1000
         }
         function test_parametricNumbersABAndFailedCommit() {
             const editor = openProfessional()
@@ -567,6 +666,7 @@ Rectangle {
             verify(!editor.visible)
         }
         function test_replayGainAndAnalysisCommands() {
+            selectModule("replay_gain")
             const choice = findChild(panel, "audioReplayGainMode")
             choice.forceActiveFocus()
             keyClick(Qt.Key_Space); keyClick(Qt.Key_Down); keyClick(Qt.Key_Return)

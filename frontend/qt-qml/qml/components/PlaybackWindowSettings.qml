@@ -19,22 +19,25 @@ Rectangle {
             text: panel.t(panel.manager && panel.manager.miniMode ? "show_main_window" : "mini_mode")
             onClicked: if (panel.manager) panel.manager.miniMode = !panel.manager.miniMode
         }
-        CheckBox {
+        ToggleSwitch {
             objectName: "miniAlwaysOnTopCheckBox"
-            text: panel.t("mini_always_on_top"); palette.windowText: Theme.textPrimary
+            Layout.fillWidth: true
+            text: panel.t("mini_always_on_top")
             checked: panel.manager ? panel.manager.miniAlwaysOnTop : false
             onClicked: if (panel.manager) panel.manager.miniAlwaysOnTop = checked
         }
-        CheckBox {
+        ToggleSwitch {
             objectName: "desktopLyricsCheckBox"
-            text: panel.t("desktop_lyrics"); palette.windowText: Theme.textPrimary
+            Layout.fillWidth: true
+            text: panel.t("desktop_lyrics")
             enabled: panel.manager !== null && panel.manager.desktopLyricsSupported
             checked: panel.manager ? panel.manager.desktopLyricsVisible : false
             onClicked: if (panel.manager) panel.manager.desktopLyricsVisible = checked
         }
-        CheckBox {
+        ToggleSwitch {
             objectName: "desktopLyricsLockCheckBox"
-            text: panel.t("desktop_lyrics_lock"); palette.windowText: Theme.textPrimary
+            Layout.fillWidth: true
+            text: panel.t("desktop_lyrics_lock")
             enabled: panel.manager !== null && panel.manager.desktopLyricsVisible && panel.manager.canLockDesktopLyrics
             checked: panel.manager ? panel.manager.desktopLyricsLocked : false
             onClicked: if (panel.manager) panel.manager.desktopLyricsLocked = checked

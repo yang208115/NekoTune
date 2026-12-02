@@ -18,7 +18,6 @@ Item {
     readonly property var selected: settingsPages.find(item => item.id === shell.settingsSection) || ({})
     readonly property var categories: [
         {id: "general", title: "general_settings", icon: "settings"},
-        {id: "playback", title: "audio_engine", icon: "audio_output"},
         {id: "library", title: "storage_title", icon: "music"},
         {id: "desktop", title: "window_modes", icon: "mini"},
         {id: "appearance", title: "appearance", icon: "extension"},

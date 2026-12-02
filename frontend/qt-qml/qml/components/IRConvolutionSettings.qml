@@ -87,12 +87,11 @@ ColumnLayout {
         wrapMode: Text.Wrap
         color: Theme.textPrimary
     }
-    CheckBox {
+    ToggleSwitch {
         objectName: "convolutionNormalize"
         text: root.t("audio_convolution_normalize")
         checked: root.settings.normalize !== false
         enabled: !root.loading
-        palette.windowText: Theme.textPrimary
         Accessible.name: text
         onClicked: {
             const normalize = checked

@@ -14,6 +14,7 @@ Slider {
 
     implicitHeight: 32
     hoverEnabled: true
+    opacity: slider.enabled ? 1.0 : 0.45
 
     // Large hit area background (hit area >= 24px, visual track = 4px)
     background: Item {

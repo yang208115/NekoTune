@@ -546,7 +546,7 @@ class AudioOutputTest final : public QObject {
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QVERIFY(window);
         window->resize(1000, 720);
-        window->setProperty("viewMode", "settings");
+        window->setProperty("viewMode", "audio_engine");
         client.connectBackend();
         QTRY_VERIFY(controllers.audioOutput->output().contains("available"));
         auto receivedList = [&] {
@@ -556,14 +556,17 @@ class AudioOutputTest final : public QObject {
             return false;
         };
         QTRY_VERIFY(receivedList());
-        auto settingsPage = [&]() -> QObject * {
+        auto audioEnginePage = [&]() -> QObject * {
             QVariant result;
             QMetaObject::invokeMethod(window, "pageItem", Q_RETURN_ARG(QVariant, result),
-                                      Q_ARG(QVariant, QString("settings")));
+                                      Q_ARG(QVariant, QString("audio_engine")));
             return result.value<QObject *>();
         };
-        QTRY_VERIFY(settingsPage());
-        auto *picker = settingsPage()->findChild<QQuickItem *>("settingsAudioOutputPicker");
+        QTRY_VERIFY(audioEnginePage());
+        auto *audioConsole = audioEnginePage()->findChild<QQuickItem *>("audioEngineSettings");
+        QVERIFY(audioConsole);
+        audioConsole->setProperty("activeModule", "output");
+        auto *picker = audioEnginePage()->findChild<QQuickItem *>("settingsAudioOutputPicker");
         QVERIFY(picker);
         QCOMPARE(picker->property("controller").value<QObject *>(), controllers.audioOutput);
         auto *button = window->findChild<QQuickItem *>("audioOutputButton");

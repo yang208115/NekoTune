@@ -2,12 +2,27 @@ import QtQuick
 import QtTest
 import "../../frontend/qt-qml/qml/shell" as Shell
 import "../../frontend/qt-qml/qml/pages" as Pages
+import "../../frontend/qt-qml/qml/shell/PageRegistry.js" as PageRegistry
 
 Rectangle {
     id: scene
     width: 1000; height: 700
     QtObject { id: transport; property bool connected: true }
     QtObject { id: library; property string searchText: "" }
+    QtObject {
+        id: playlistsModel
+        property var items: []
+    }
+    QtObject {
+        id: playlists
+        property var model: playlistsModel
+    }
+    QtObject {
+        id: storage
+        property var status: ({})
+        property bool busy: false
+        property string error: ""
+    }
     QtObject {
         id: playback
         property real playbackRate: 1.0
@@ -19,9 +34,10 @@ Rectangle {
         id: app
         property var library: library
         property var playback: playback
+        property var playlists: playlists
         property var settings: null
         property var ai: null
-        property var storage: null
+        property var storage: storage
         property var audioOutput: null
         property var theme: null
         property var extensions: null
@@ -34,6 +50,8 @@ Rectangle {
         property var translator: testTranslator
         property string viewMode: "home"
         property bool nowPlayingOpen: false
+        property bool hasSong: false
+        property bool debugEnabled: false
         property bool popupActive: false
         property string settingsSection: ""
         property string databasePath: ""
@@ -42,14 +60,21 @@ Rectangle {
         property string importedTo: ""
         property int focused: 0
         function navigate(id) { viewMode = id; nowPlayingOpen = false; settingsSection = id === "appearance" ? id : "" }
+        function openNowPlaying() { if (hasSong) nowPlayingOpen = true }
         function openImport(target, playlist) { importedTo = target }
         function currentPage() { return shell }
         function focusSearch() { focused++ }
     }
+    Shell.Sidebar {
+        id: sidebar
+        y: 60; height: 620
+        shell: shell; controllers: app; transport: transport; translator: testTranslator
+        pages: PageRegistry.pages
+    }
     Shell.ApplicationToolbar { id: toolbar; width: scene.width; shell: shell }
     Pages.SettingsPage {
         id: settings
-        y: 60; width: scene.width - 184; height: 620
+        x: 80; y: 60; width: scene.width - 184; height: 620
         shell: shell; controllers: app; transport: transport; translator: testTranslator
     }
     TestCase {
@@ -89,15 +114,21 @@ Rectangle {
                 verify(section.mapToItem(settings, section.width, 0).x <= settings.width)
             }
         }
-        function test_settingsCategorySwitchDoesNotResetRate() {
+        function test_settingsCategorySwitchAndSidebarAudioEngineNav() {
+            verify(!findChild(settings, "settingsCategory_playback"))
             playback.playbackRate = 1.5
-            mouseClick(findChild(settings, "settingsCategory_playback"))
-            compare(settings.category, "playback")
+            mouseClick(findChild(settings, "settingsCategory_library"))
+            compare(settings.category, "library")
             verify(!findChild(settings, "generalSettingsSection").visible)
-            verify(findChild(settings, "playbackRateSection").visible)
             mouseClick(findChild(settings, "settingsCategory_general"))
             compare(playback.playbackRate, 1.5)
             verify(findChild(settings, "generalSettingsSection").visible)
+
+            const audioNav = findChild(sidebar, "nav_audio_engine")
+            verify(audioNav && audioNav.visible)
+            mouseClick(audioNav)
+            compare(shell.viewMode, "audio_engine")
+            verify(audioNav.current)
         }
     }
 }

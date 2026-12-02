@@ -70,6 +70,7 @@
         <file>qml/components/ThemeBackground.qml</file>
         <file>qml/components/Theme.qml</file>
         <file>qml/components/GlassCard.qml</file>
+        <file>qml/components/ToggleSwitch.qml</file>
         <file>qml/components/PageHeading.qml</file>
         <file>qml/components/CoverImage.qml</file>
         <file>qml/shell/AppShell.qml</file>
@@ -77,6 +78,7 @@
         <file alias="themes/catalog.json">../../shared/themes/catalog.json</file>
         <file>qml/components/qmldir</file>
         <file>qml/pages/HomePage.qml</file>
+        <file>qml/pages/AudioEnginePage.qml</file>
         <file>qml/pages/HistoryPage.qml</file>
         <file>qml/components/ListeningSummary.qml</file>
         <file>qml/pages/LibraryPage.qml</file>

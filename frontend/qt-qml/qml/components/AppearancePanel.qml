@@ -93,8 +93,9 @@ Item {
                         onActivated: root.controller.setMode(currentValue)
                     }
                 }
-                CheckBox {
+                ToggleSwitch {
                     objectName: "reducedMotionCheck"
+                    Layout.fillWidth: true
                     text: root.t("theme_reduced_motion")
                     checked: root.controller.reducedMotion
                     onToggled: root.controller.setReducedMotion(checked)
@@ -104,8 +105,9 @@ Item {
                     text: root.t("theme_reduced_motion_hint")
                     color: Theme.textMuted; wrapMode: Text.WordWrap
                 }
-                CheckBox {
+                ToggleSwitch {
                     objectName: "ambientGlowCheck"
+                    Layout.fillWidth: true
                     visible: root.controller && root.controller.ambientGlow !== undefined
                     text: root.t("theme_ambient_glow")
                     checked: Boolean(root.controller && root.controller.ambientGlow)
@@ -117,8 +119,9 @@ Item {
                     text: root.t("theme_ambient_glow_hint")
                     color: Theme.textMuted; wrapMode: Text.WordWrap
                 }
-                CheckBox {
+                ToggleSwitch {
                     objectName: "transparentWindowCheck"
+                    Layout.fillWidth: true
                     visible: root.controller && root.controller.transparentWindow !== undefined
                     text: root.t("theme_transparent_window")
                     checked: Boolean(root.controller && root.controller.transparentWindow)
