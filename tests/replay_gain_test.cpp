@@ -325,7 +325,7 @@ class ReplayGainTest : public QObject {
         eq.enabled = true;
         eq.autoHeadroom = false;
         eq.preampDb = 12;
-        eq.gains[5] = 12;
+        eq.gains[17] = 12;
         PcmDsp dsp(48000);
         dsp.setSettings(eq);
         auto loud = pcm;

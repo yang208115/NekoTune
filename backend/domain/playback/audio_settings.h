@@ -1,6 +1,7 @@
 #pragma once
 #include "audio_engine/apo_preset.h"
 #include "audio_engine/effect_settings.h"
+#include "audio_engine/eq_presets.h"
 #include "domain/result.h"
 #include "domain/playback/replay_gain.h"
 #include "domain/playback/convolution_settings.h"
@@ -38,7 +39,7 @@ struct EqualizerSettings {
     bool enabled = false;
     bool autoHeadroom = true;
     double preampDb = 0;
-    std::array<double, 10> gains{};
+    std::array<double, EqualizerFrequencies.size()> gains{};
     bool parametricMode = false;
     std::optional<ParametricEqualizer> parametric;
     bool operator==(const EqualizerSettings &) const = default;
@@ -95,13 +96,14 @@ inline Result<void> validateAudioSettings(const AudioSettings &settings) {
     }
     return {};
 }
-inline std::array<double, 10> equalizerPreset(const QString &name) {
-    if (name == "bass")
-        return {6, 5, 4, 2, 0, 0, 0, 0, 0, 0};
-    if (name == "vocal")
-        return {-2, -2, -1, 0, 2, 3, 3, 2, 0, -1};
-    if (name == "bright")
-        return {0, 0, 0, -1, -1, 0, 1, 3, 4, 4};
+inline bool hasBuiltinEqualizerPreset(const QString &name) {
+    const auto utf8 = name.toUtf8();
+    return audio::findBuiltinGraphicEqPreset({utf8.constData(), std::size_t(utf8.size())}) != nullptr;
+}
+inline std::array<double, EqualizerFrequencies.size()> equalizerPreset(const QString &name) {
+    const auto utf8 = name.toUtf8();
+    if (const auto *preset = audio::findBuiltinGraphicEqPreset({utf8.constData(), std::size_t(utf8.size())}))
+        return preset->gains;
     return {};
 }
 } // namespace nekotune

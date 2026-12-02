@@ -1,4 +1,6 @@
 #include "ipc/api/api_context.h"
+#include "audio/eq_json.h"
+#include "audio_engine/eq_presets.h"
 #include <QFileInfo>
 #include "ipc/serialization/audio_serialization.h"
 namespace nekotune {
@@ -31,6 +33,28 @@ QJsonObject ApiContext::audioSettingsStatus() const {
         available.append(audioSettings->sampleRate() > frequency * 2);
     }
     settings.insert("frequencies", frequencies); settings.insert("available_bands", available);
+    QJsonArray builtinPresets;
+    for (const auto &preset : audio::builtinGraphicEqPresets()) {
+        QJsonArray gains;
+        for (double gain : preset.gains)
+            gains.append(gain);
+        const auto category = audio::builtinEqCategoryName(preset.category);
+        builtinPresets.append(QJsonObject{
+            {"id", QString::fromLatin1(preset.id.data(), qsizetype(preset.id.size()))},
+            {"category", QString::fromLatin1(category.data(), qsizetype(category.size()))},
+            {"gains", gains}
+        });
+    }
+    for (const auto &preset : audio::builtinParametricEqPresets()) {
+        const auto category = audio::builtinEqCategoryName(preset.category);
+        builtinPresets.append(QJsonObject{
+            {"id", QString::fromLatin1(preset.id.data(), qsizetype(preset.id.size()))},
+            {"category", QString::fromLatin1(category.data(), qsizetype(category.size()))},
+            {"preamp_db", preset.preampDb},
+            {"bands", eqBandsJson(preset.bands)}
+        });
+    }
+    settings.insert("builtin_eq_presets", builtinPresets);
     return {{"audio_settings", settings}};
 }
 QJsonObject ApiContext::audioOutputStatus() const {

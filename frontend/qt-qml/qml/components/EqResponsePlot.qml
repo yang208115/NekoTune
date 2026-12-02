@@ -93,6 +93,16 @@ Rectangle {
             ctx.fillText("Hz", width - 6, height - 12)
 
             if (plot.response.length > 1) {
+                const zeroY = plot.yAt(0)
+                ctx.beginPath()
+                ctx.moveTo(plot.plotLeft, zeroY)
+                for (let i = 0; i < plot.response.length; ++i)
+                    ctx.lineTo(plot.plotLeft + plot.plotWidth * i / (plot.response.length - 1), plot.yAt(plot.response[i]))
+                ctx.lineTo(plot.plotLeft + plot.plotWidth, zeroY)
+                ctx.closePath()
+                ctx.fillStyle = Qt.rgba(curveColor.r, curveColor.g, curveColor.b, 0.12)
+                ctx.fill()
+
                 ctx.beginPath()
                 ctx.strokeStyle = curveColor
                 ctx.lineWidth = 2
@@ -101,20 +111,45 @@ Rectangle {
                     ctx.lineTo(plot.plotLeft + plot.plotWidth * i / (plot.response.length - 1), plot.yAt(plot.response[i]))
                 ctx.stroke()
             }
-            ctx.textAlign = "center"
-            for (let i = 0; i < plot.bands.length; ++i) {
+            const drawNode = (i, selected) => {
                 const band = plot.bands[i]
                 const x = plot.xAt(band.frequency_hz)
                 const y = plot.yAt(plot.hasGain(band.type) ? band.gain_db : 0)
-                ctx.fillStyle = plot.color
-                ctx.strokeStyle = band.enabled ? curveColor : axisColor
-                ctx.lineWidth = i === plot.selectedBand ? 2.5 : 1
+                const radius = selected ? 9.5 : 7.5
+                ctx.fillStyle = selected ? curveColor : plot.color
+                ctx.strokeStyle = selected ? textColor : (band.enabled ? curveColor : axisColor)
+                ctx.lineWidth = selected ? 2 : 1
                 ctx.beginPath()
-                ctx.arc(x, y, 9, 0, Math.PI * 2)
+                ctx.arc(x, y, radius, 0, Math.PI * 2)
                 ctx.fill()
                 ctx.stroke()
-                ctx.fillStyle = textColor
+                ctx.font = Math.max(9, Theme.fontCaption - 2) + "px sans-serif"
+                ctx.textAlign = "center"
+                ctx.textBaseline = "middle"
+                ctx.fillStyle = selected ? Theme.textOnAccent : (band.enabled ? textColor : axisColor)
                 ctx.fillText(i + 1, x, y)
+            }
+            for (let i = 0; i < plot.bands.length; ++i) {
+                if (i !== plot.selectedBand)
+                    drawNode(i, false)
+            }
+            if (plot.selectedBand >= 0 && plot.selectedBand < plot.bands.length) {
+                drawNode(plot.selectedBand, true)
+                const active = plot.bands[plot.selectedBand]
+                const hz = Number(active.frequency_hz)
+                const freqText = hz < 1000
+                    ? Number(hz.toFixed(1)) + " Hz"
+                    : Number((hz / 1000).toFixed(2)) + " kHz"
+                const qText = "Q " + Number(Number(active.q).toFixed(2))
+                const gainText = plot.hasGain(active.type)
+                    ? " · " + (active.gain_db > 0 ? "+" : "") + Number(active.gain_db).toFixed(1) + " dB"
+                    : ""
+                ctx.font = Theme.fontCaption + "px sans-serif"
+                ctx.textAlign = "left"
+                ctx.textBaseline = "top"
+                ctx.fillStyle = axisColor
+                ctx.fillText("#" + (plot.selectedBand + 1) + " · " + freqText + " · " + qText + gainText,
+                             plot.plotLeft + 8, plot.plotTop + 4)
             }
         }
     }

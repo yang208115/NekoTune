@@ -3,6 +3,7 @@
 #include "extensions/extension_view.h"
 #include "i18n.h"
 #include <QFile>
+#include <QJsonObject>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QTemporaryDir>
@@ -18,6 +19,9 @@ class ComponentTestSetup : public QObject {
   public:
     Q_INVOKABLE QVariantList equalizerResponse(const QVariantMap &settings, int rate) const {
         return m_playback.equalizerResponse(settings, rate);
+    }
+    Q_INVOKABLE QVariantMap jsonRoundTrip(const QVariantMap &object) const {
+        return QJsonObject::fromVariantMap(object).toVariantMap();
     }
     Q_INVOKABLE QString screenshotPath(const QString &name) const {
         const auto directory = qEnvironmentVariable("NEKOTUNE_TEST_SCREENSHOT_DIR");

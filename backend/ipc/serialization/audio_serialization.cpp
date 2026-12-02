@@ -392,18 +392,43 @@ Result<AudioSettings> parseAudioSettings(const QJsonObject &patch, AudioSettings
             if (!eq.value("preset").isString())
                 return failure("preset must be a string");
             const auto name = eq.value("preset").toString();
-            if (name != "flat" && name != "bass" && name != "vocal" && name != "bright")
+            if (!hasBuiltinEqualizerPreset(name))
                 return failure("Unknown EQ preset");
             settings.equalizer.gains = equalizerPreset(name);
         }
         if (eq.contains("gains")) {
-            if (!eq.value("gains").isArray() || eq.value("gains").toArray().size() != 10)
-                return failure("gains must contain 10 numbers");
+            if (!eq.value("gains").isArray())
+                return failure("gains must contain 31 numbers");
             const auto gains = eq.value("gains").toArray();
-            for (int i = 0; i < 10; ++i) {
-                if (!gains[i].isDouble())
-                    return failure("gains must contain 10 numbers");
-                settings.equalizer.gains[size_t(i)] = gains[i].toDouble();
+            auto readLegacy = [&](auto &legacyGains) -> std::optional<QString> {
+                for (qsizetype i = 0; i < gains.size(); ++i) {
+                    if (!gains[i].isDouble())
+                        return QStringLiteral("gains must contain 31 numbers");
+                    const double value = gains[i].toDouble();
+                    if (!validEqGain(value))
+                        return QStringLiteral("EQ gains must be between -12 and 12");
+                    legacyGains[size_t(i)] = value;
+                }
+                return {};
+            };
+            if (gains.size() == qsizetype(EqualizerFrequencies.size())) {
+                for (qsizetype i = 0; i < gains.size(); ++i) {
+                    if (!gains[i].isDouble())
+                        return failure("gains must contain 31 numbers");
+                    settings.equalizer.gains[size_t(i)] = gains[i].toDouble();
+                }
+            } else if (gains.size() == qsizetype(audio::Legacy24EqualizerFrequencies.size())) {
+                std::array<double, audio::Legacy24EqualizerFrequencies.size()> legacy24{};
+                if (const auto err = readLegacy(legacy24))
+                    return failure(*err);
+                settings.equalizer.gains = audio::migrateEqGains(audio::Legacy24EqualizerFrequencies, legacy24);
+            } else if (gains.size() == qsizetype(audio::LegacyEqualizerFrequencies.size())) {
+                std::array<double, audio::LegacyEqualizerFrequencies.size()> legacy10{};
+                if (const auto err = readLegacy(legacy10))
+                    return failure(*err);
+                settings.equalizer.gains = audio::migrateLegacyEqGains(legacy10);
+            } else {
+                return failure("gains must contain 31 numbers");
             }
         }
     }

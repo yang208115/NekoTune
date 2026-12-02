@@ -39,6 +39,9 @@ double eqHeadroomDb(std::span<const EqBand> bands) noexcept {
 std::array<EqBand, EqualizerFrequencies.size()> legacyEqBands(
     const std::array<double, EqualizerFrequencies.size()> &gains, double rate) noexcept {
     std::array<EqBand, EqualizerFrequencies.size()> bands{};
+    const double bandwidthOctaves =
+        std::log2(double(EqualizerFrequencies.back()) / double(EqualizerFrequencies.front())) /
+        double(EqualizerFrequencies.size() - 1);
     for (std::size_t i = 0; i < bands.size(); ++i) {
         const double frequency = EqualizerFrequencies[i];
         auto &band = bands[i];
@@ -48,11 +51,42 @@ std::array<EqBand, EqualizerFrequencies.size()> legacyEqBands(
         if (band.enabled) {
             const double angle = angleAt(frequency, rate);
             const double sine = std::sin(angle);
-            const double alpha = std::min(sine * std::sinh(std::numbers::ln2 / 2 * angle / sine), 1e8);
-            band.filter.q = sine / (2 * alpha);
+            const double alpha = std::min(sine * std::sinh(std::numbers::ln2 / 2 * bandwidthOctaves * angle / sine), 1e8);
+            band.filter.q = std::clamp(sine / (2 * alpha), MinEqQ, MaxEqQ);
         }
     }
     return bands;
+}
+
+std::array<double, EqualizerFrequencies.size()> migrateEqGains(
+    std::span<const int> sourceFrequencies, std::span<const double> sourceGains) noexcept {
+    std::array<double, EqualizerFrequencies.size()> result{};
+    if (sourceFrequencies.empty() || sourceFrequencies.size() != sourceGains.size())
+        return result;
+    for (std::size_t i = 0; i < result.size(); ++i) {
+        const double f = double(EqualizerFrequencies[i]);
+        if (f <= sourceFrequencies.front()) {
+            result[i] = std::clamp(sourceGains.front(), -12.0, 12.0);
+        } else if (f >= sourceFrequencies.back()) {
+            result[i] = std::clamp(sourceGains.back(), -12.0, 12.0);
+        } else {
+            for (std::size_t j = 0; j + 1 < sourceFrequencies.size(); ++j) {
+                const double low = sourceFrequencies[j];
+                const double high = sourceFrequencies[j + 1];
+                if (low <= f && f <= high) {
+                    const double t = std::log(f / low) / std::log(high / low);
+                    result[i] = std::clamp(std::lerp(sourceGains[j], sourceGains[j + 1], t), -12.0, 12.0);
+                    break;
+                }
+            }
+        }
+    }
+    return result;
+}
+
+std::array<double, EqualizerFrequencies.size()> migrateLegacyEqGains(
+    const std::array<double, LegacyEqualizerFrequencies.size()> &legacyGains) noexcept {
+    return migrateEqGains(LegacyEqualizerFrequencies, legacyGains);
 }
 
 // RBJ Audio EQ Cookbook. Shelf Q is the equivalent Q defined by the

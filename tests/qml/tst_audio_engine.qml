@@ -192,7 +192,7 @@ Rectangle {
             audio.subscriptions = []
             audio.playbackRate = 1.0
             audio.playbackRateSupported = true
-            audio.audioSettings = {active_backend: "ffmpeg", crossfade_seconds: 0,
+            audio.audioSettings = {active_backend: "ffmpeg", crossfade_seconds: 0, sample_rate: 48000,
                 crossfade_supported: true, equalizer_supported: true, effects_supported: true,
                 effects: {order: ["equalizer", "compressor", "crossfeed", "stereo_field", "channel_matrix"],
                           compressor: {enabled: false, threshold_db: -18, ratio: 3},
@@ -201,8 +201,11 @@ Rectangle {
                 replay_gain_supported: true, replay_gain: {mode: "off", preamp_db: 0},
                 replay_gain_status: {gain_db: 0, source: "off", peak_limited: false},
                 loudness_analysis: {running: false, total: 0, completed: 0},
-                available_bands: [true,true,true,true,true,true,true,true,true,false],
-                equalizer: {enabled: true, auto_headroom: true, preamp_db: 0, gains: [0,0,0,0,0,0,0,0,0,0]}}
+                available_bands: Array(30).fill(true).concat([false]),
+                equalizer: {enabled: true, mode: "parametric", auto_headroom: true, preamp_db: 0, gains: Array(31).fill(0),
+                            parametric: {preamp_db: 0, auto_headroom: true,
+                                         bands: [{type: "peaking", frequency_hz: 1000, gain_db: 0, q: 1, enabled: true}]}}}
+            panel.promotedParametric = false
             audio.requestedEq = ({}); audio.requestedFade = -1
             audio.requestedReplay = ({}); audio.analysisStarts = 0; audio.analysisCancels = 0
             audio.requestedRack = ({}); audio.persistedRack = ""; audio.rejectRack = false
@@ -213,6 +216,8 @@ Rectangle {
             const editor = findChild(panel, "parametricEqEditor")
             editor.undoStacks = [[], []]; editor.redoStacks = [[], []]; editor.slots = [null, null]
             editor.activeSlot = 0; editor.selectedBand = 0; editor.errorText = ""
+            editor.chainExpanded = false; editor.activeSimpleTone = ""; editor.activePresetLabel = ""
+            editor.simpleToneIntensity = 1.0; editor.bypassHeld = false
             waitForRendering(panel)
         }
         function showSignalPath() {
@@ -317,15 +322,14 @@ Rectangle {
             panel.viewport = null
             audio.audioSettings = ({})
         }
-        function test_bandCommandsAndUnavailableFrequency() {
+        function test_legacyBasicModeAutoPromotesToParametric() {
+            audio.audioSettings = Object.assign({}, audio.audioSettings,
+                {equalizer: {enabled: true, auto_headroom: true, preamp_db: 0, gains: Array(31).fill(0)}})
             selectModule("equalizer")
-            const slider = findChild(panel, "audioEqualizerBand0")
-            slider.forceActiveFocus()
-            keyClick(Qt.Key_Right)
-            tryVerify(() => audio.requestedEq.gains !== undefined)
-            compare(audio.requestedEq.gains[0], 0.5)
-            compare(audio.audioSettings.equalizer.gains[0], 0)
-            verify(!findChild(panel, "audioEqualizerBand9").enabled)
+            compare(audio.requestedEq.mode, "parametric")
+            verify(findChild(panel, "audioEqBasic") === null)
+            verify(findChild(panel, "audioEqProfessional") === null)
+            verify(findChild(panel, "parametricEqEditor").visible)
         }
         function test_layout() {
             for (const width of [640, 1000, 1360]) {
@@ -337,10 +341,11 @@ Rectangle {
                     verify(position.x >= 0 && position.x + control.width <= panel.width + 1)
                 }
                 selectModule("equalizer")
-                for (let i = 0; i < 10; ++i) {
-                    const slider = findChild(panel, "audioEqualizerBand" + i)
-                    const point = slider.mapToItem(panel, 0, 0)
-                    verify(point.x >= 0 && point.x + slider.width <= panel.width + 1)
+                const editor = findChild(panel, "parametricEqEditor")
+                for (const name of ["parametricEqPlot", "parametricEqPreamp", "parametricEqAdd", "parametricEqResetStandard"]) {
+                    const control = findChild(editor, name)
+                    const point = control.mapToItem(panel, 0, 0)
+                    verify(point.x >= 0 && point.x + control.width <= panel.width + 1)
                 }
             }
             scene.width = 1000
@@ -371,7 +376,7 @@ Rectangle {
             verify(findChild(panel, "audioReplayGainStatus").text.indexOf(scene.translator.text("audio_replay_source_unavailable", scene.translator.language)) >= 0)
             compare(audio.audioSettings.effects.compressor.threshold_db, -18)
             compare(audio.audioSettings.replay_gain.mode, "album")
-            compare(audio.audioSettings.equalizer.gains.length, 10)
+            compare(audio.audioSettings.equalizer.gains.length, 31)
         }
         function test_dspRackToggleParametersAndPersistedOrder() {
             const rack = findChild(panel, "audioDspRack")
@@ -560,13 +565,12 @@ Rectangle {
             compare(findChild(panel, "dspModuleError").textFormat, Text.PlainText)
         }
         function openProfessional() {
+            scene.height = 1400
             selectModule("equalizer")
             audio.audioSettings = Object.assign({}, audio.audioSettings,
                 {sample_rate: 48000, equalizer: Object.assign({}, audio.audioSettings.equalizer,
-                 {parametric: {preamp_db: 0, auto_headroom: false, bands:
+                 {mode: "parametric", parametric: {preamp_db: 0, auto_headroom: false, bands:
                     [{type: "peaking", frequency_hz: 1000, gain_db: 4, q: 1, enabled: true}]}})})
-            mouseClick(findChild(panel, "audioEqProfessional"))
-            compare(audio.requestedEq.mode, "parametric")
             const editor = findChild(panel, "parametricEqEditor")
             const plot = findChild(editor, "parametricEqPlot")
             tryVerify(() => editor.visible && editor.curve.length > 100 && plot.width > 300 && plot.height > 150)
@@ -619,6 +623,123 @@ Rectangle {
             scene.translator.language = startLanguage
             scene.width = 1000
         }
+        function test_parametricConsoleCardsFormattingAndStandardReset() {
+            scene.height = 1400
+            selectModule("equalizer")
+            audio.audioSettings = Object.assign({}, audio.audioSettings,
+                {sample_rate: 48000, equalizer: Object.assign({}, audio.audioSettings.equalizer,
+                 {mode: "parametric", parametric: {preamp_db: 0, auto_headroom: false, bands: [
+                     {type: "peaking", frequency_hz: 500, gain_db: 2, q: 1.4139137850156492, enabled: true},
+                     {type: "high_shelf", frequency_hz: 8000, gain_db: -1.5, q: 0.71, enabled: true}
+                 ]}})})
+            const editor = findChild(panel, "parametricEqEditor")
+            tryVerify(() => editor.visible)
+            waitForRendering(panel)
+            compare(findChild(editor, "parametricEqQ").text, "1.41")
+            verify(!editor.chainExpanded)
+
+            mouseClick(findChild(editor, "parametricEqChainToggle"))
+            verify(editor.chainExpanded)
+            waitForRendering(panel)
+
+            mouseClick(findChild(editor, "parametricEqBandCard1"))
+            compare(editor.selectedBand, 1)
+            compare(findChild(editor, "parametricEqFrequency").text, "8000")
+
+            mouseClick(findChild(editor, "parametricEqQNarrow"))
+            tryVerify(() => Math.abs(editor.working.bands[1].q - 4.32) < 0.01)
+
+            mouseClick(findChild(editor, "parametricEqResetGains"))
+            compare(editor.working.bands[0].gain_db, 0)
+            compare(editor.working.bands[1].gain_db, 0)
+
+            mouseClick(findChild(editor, "parametricEqResetStandard"))
+            compare(editor.working.bands.length, 31)
+            verify(!findChild(editor, "parametricEqAdd").enabled)
+        }
+        function test_quickTonesIntensityHoldBypassAndCollapsibleChain() {
+            scene.height = 1100
+            selectModule("equalizer")
+            const editor = findChild(panel, "parametricEqEditor")
+            tryVerify(() => editor.visible)
+            waitForRendering(panel)
+            verify(!editor.chainExpanded)
+
+            mouseClick(findChild(editor, "parametricEqTone_vocal"))
+            compare(editor.activeSimpleTone, "vocal")
+            compare(editor.working.bands.length, 31)
+            compare(editor.working.bands[17].gain_db, 1.7)
+            compare(findChild(editor, "parametricEqCurrentPresetLabel").text, editor.t("audio_eq_tone_vocal"))
+
+            mouseClick(findChild(editor, "parametricEqToneMore"))
+            compare(Math.round(editor.simpleToneIntensity * 100), 110)
+            verify(editor.working.bands[17].gain_db > 1.7)
+
+            mouseClick(findChild(editor, "parametricEqToneLess"))
+            compare(Math.round(editor.simpleToneIntensity * 100), 100)
+
+            const hold = findChild(editor, "parametricEqHoldBypass")
+            mousePress(hold)
+            verify(editor.bypassHeld)
+            verify(audio.previews.length >= 1)
+            compare(audio.previews[audio.previews.length - 1].bands.length, 0)
+            mouseRelease(hold)
+            verify(!editor.bypassHeld)
+            compare(audio.previews[audio.previews.length - 1].bands.length, 31)
+
+            mouseClick(findChild(editor, "parametricEqTone_flat"))
+            compare(editor.activeSimpleTone, "flat")
+            compare(editor.working.bands[17].gain_db, 0)
+
+            const toggle = findChild(editor, "parametricEqChainToggle")
+            mouseClick(toggle)
+            verify(editor.chainExpanded)
+            mouseClick(toggle)
+            verify(!editor.chainExpanded)
+        }
+        function test_builtinPresetCategoriesAndApply() {
+            scene.height = 1400
+            const vocalGains = Array(31).fill(0)
+            vocalGains[17] = 3
+            const presets = [
+                {id: "flat", category: "style", gains: Array(31).fill(0)},
+                {id: "vocal", category: "style", gains: vocalGains},
+                {id: "harman_2018", category: "target", gains: Array(31).fill(1.5)},
+                {id: "sub_cleanup", category: "utility", preamp_db: 0, bands: [
+                    {type: "high_pass", frequency_hz: 28, q: 0.7, gain_db: 0, enabled: true},
+                    {type: "low_shelf", frequency_hz: 70, q: 0.8, gain_db: 1.5, enabled: true}
+                ]}
+            ]
+            // Exercise C++ QVariantList serialization just like live backend snapshots.
+            const livePatch = scene.fixtures.jsonRoundTrip({sample_rate: 48000, builtin_eq_presets: presets})
+            audio.audioSettings = Object.assign({}, audio.audioSettings, livePatch)
+
+            selectModule("equalizer")
+            const editor = findChild(panel, "parametricEqEditor")
+            tryVerify(() => editor.visible)
+
+            mouseClick(findChild(editor, "parametricEqBuiltinCat_target"))
+            compare(editor.filteredBuiltinPresets.length, 1)
+            compare(editor.filteredBuiltinPresets[0].id, "harman_2018")
+            findChild(editor, "parametricEqBuiltinPreset").activated(0)
+            compare(editor.working.bands.length, 31)
+            compare(editor.working.bands[17].gain_db, 1.5)
+
+            mouseClick(findChild(editor, "parametricEqBuiltinCat_style"))
+            const proPicker = findChild(editor, "parametricEqBuiltinPreset")
+            proPicker.currentIndex = 1
+            mouseClick(findChild(editor, "parametricEqApplyBuiltin"))
+            compare(editor.working.bands.length, 31)
+            compare(editor.working.bands[17].gain_db, 3)
+
+            mouseClick(findChild(editor, "parametricEqBuiltinCat_utility"))
+            compare(editor.filteredBuiltinPresets.length, 1)
+            compare(editor.filteredBuiltinPresets[0].id, "sub_cleanup")
+            mouseClick(findChild(editor, "parametricEqApplyBuiltin"))
+            compare(editor.working.bands.length, 2)
+            compare(editor.working.bands[0].type, "high_pass")
+            compare(editor.working.bands[1].gain_db, 1.5)
+        }
         function test_parametricNumbersABAndFailedCommit() {
             const editor = openProfessional()
             mouseClick(findChild(editor, "parametricEqB"))
@@ -641,7 +762,7 @@ Rectangle {
             mouseClick(enabled)
             verify(!editor.working.bands[0].enabled)
         }
-        function test_parametricImportExportAndBasicSwitch() {
+        function test_parametricImportExport() {
             const editor = openProfessional()
             mouseClick(findChild(editor, "parametricEqImport"))
             const dialog = editor.transfer
@@ -660,10 +781,7 @@ Rectangle {
             tryCompare(text, "text", "Preamp: -2 dB\n")
             verify(text.readOnly)
             mouseClick(findChild(dialog.contentItem, "parametricEqTransferClose"))
-            mouseClick(findChild(panel, "audioEqBasic"))
-            compare(audio.requestedEq.mode, "basic")
-            verify(findChild(panel, "audioEqualizerBand0").visible)
-            verify(!editor.visible)
+            verify(editor.visible)
         }
         function test_replayGainAndAnalysisCommands() {
             selectModule("replay_gain")

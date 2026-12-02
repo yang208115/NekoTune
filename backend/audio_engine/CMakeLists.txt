@@ -9,6 +9,7 @@ add_library(nekotune_audio_engine STATIC
     extension_dsp.cpp
     builtin_effects.cpp
     equalizer.cpp
+    eq_presets.cpp
     apo_preset.cpp
     ebu_r128.cpp
     true_peak.cpp

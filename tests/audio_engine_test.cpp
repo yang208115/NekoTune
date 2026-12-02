@@ -1,6 +1,7 @@
 #include "audio_engine/apo_preset.h"
 #include "audio_engine/audio_output_device.h"
 #include "audio_engine/dsp_chain.h"
+#include "audio_engine/eq_presets.h"
 #include "audio_engine/convolution.h"
 #include "audio_engine/ebu_r128.h"
 #include "audio_engine/extension_dsp.h"
@@ -81,7 +82,8 @@ void equalizerKeepsPreampAndAutomaticHeadroom() {
     RackSettings settings;
     settings.enabledEffects = EqualizerEffect;
     settings.preampDb = -3;
-    settings.gainsDb[5] = 9;
+    static_assert(EqualizerFrequencies[17] == 1000);
+    settings.gainsDb[17] = 9;
     check(chain.publish(settings), "enable EQ with automatic headroom");
     const auto tone = stereoTone(2000, 1000, .1);
     auto pcm = tone;
@@ -217,6 +219,13 @@ void apoTextRoundTripsAndDiagnoses() {
     const auto malformed = parseApoPreset("Graph: x\nFilter: ON PK Fc 40 Hz Gain 1 dB Q\nPreamp: 3 dB junk");
     check(!malformed.hasPreamp && malformed.preset.bands.empty() && malformed.skipped == 2 &&
           malformed.unsupported == 1, "reject missing or trailing fields");
+    std::string thirtyTwoBands;
+    for (std::size_t i = 0; i < MaxEqBands + 1; ++i)
+        thirtyTwoBands += "Filter: ON PK Fc 1000 Hz Gain 1 dB Q 1\n";
+    const auto capped = parseApoPreset(thirtyTwoBands);
+    check(capped.preset.bands.size() == MaxEqBands && capped.warnings.size() == 1 &&
+          capped.warnings.front().reason == ApoWarning::BandLimit,
+          "import up to 31 APO filters and flag the 32nd as band_limit");
 }
 
 void legacySettingsPromoteWithoutChangingResponse() {
@@ -227,16 +236,66 @@ void legacySettingsPromoteWithoutChangingResponse() {
         RackSettings settings;
         settings.enabledEffects = EqualizerEffect;
         settings.preampDb = -1.5;
-        settings.gainsDb = {2, 3, -1, 4, -5, 0, -2, 4, 1, 5};
-        check(basic.publish(settings), "publish old ten-band settings");
+        settings.gainsDb = {2, 3, -1, 4, -5, 0, -2, 4, 1, 5, -3, 2, 1, 0, -2, 3, -1, 4, -4, 2, 1, -2, 3, 5, -1, 2, 0, 1, -3, 4, -2};
+        check(basic.publish(settings), "publish 31-band settings");
         const auto migrated = legacyEqBands(settings.gainsDb, rate);
         settings.parametricBands = migrated;
-        check(pro.publish(settings), "publish the migrated ten-band settings");
+        check(pro.publish(settings), "publish the migrated 31-band settings");
         auto a = stereoTone(5000, 147, .1);
         auto b = a;
         render(basic, a, 2);
         render(pro, b, 2);
-        check(a == b, "legacy one-octave EQ and migrated settings produce identical samples");
+        check(a == b, "graphic 31-band EQ and migrated settings produce identical samples");
+    }
+    {
+        const std::array<double, LegacyEqualizerFrequencies.size()> zeros{};
+        const auto flatMigrated = migrateLegacyEqGains(zeros);
+        check(std::ranges::all_of(flatMigrated, [](double g) { return g == 0.0; }),
+              "migrating flat 10-band EQ stays flat");
+        const std::array<double, LegacyEqualizerFrequencies.size()> curve{6, 4, 2, 0, -2, 3, 1, -1, 4, -3};
+        const auto migrated = migrateLegacyEqGains(curve);
+        check(migrated[0] == 6.0 && migrated[1] == 6.0 && migrated[2] == 6.0, "sub-31 Hz bands clamp to lowest legacy gain");
+        check(std::abs(migrated[17] - 3.0) < 1e-12, "1000 Hz preserves legacy 1000 Hz gain");
+        check(std::abs(migrated[26] - 4.0) < 1e-12, "8000 Hz preserves legacy 8000 Hz gain");
+        check(migrated[29] == -3.0 && migrated[30] == -3.0, "16k/20k bands clamp to highest legacy gain");
+        check(migrated[18] < 3.0 && migrated[18] > 1.0, "1250 Hz interpolates smoothly between 1 kHz and 2 kHz");
+    }
+    {
+        std::array<double, Legacy24EqualizerFrequencies.size()> curve24{};
+        curve24[0] = -4.0;
+        curve24[13] = 5.5;
+        curve24[23] = 2.5;
+        const auto migrated24 = migrateEqGains(Legacy24EqualizerFrequencies, curve24);
+        check(migrated24[0] == -4.0 && std::abs(migrated24[17] - 5.5) < 1e-12 && migrated24[30] == 2.5,
+              "migrating 24-band EQ preserves 20 Hz, 1000 Hz, and 20 kHz");
+    }
+    {
+        const auto graphic = builtinGraphicEqPresets();
+        const auto &parametric = builtinParametricEqPresets();
+        check(graphic.size() == 24 && parametric.size() == 6,
+              "built-in EQ preset catalog contains 24 graphic/target and 6 parametric presets");
+        check(findBuiltinGraphicEqPreset("harman_2018") != nullptr && findBuiltinGraphicEqPreset("anime") != nullptr,
+              "built-in graphic presets can be looked up by id");
+        DspChain chain;
+        chain.prepare(Rate, Block, 2);
+        for (const auto &preset : graphic) {
+            for (double gain : preset.gains)
+                check(std::isfinite(gain) && gain >= -12.0 && gain <= 12.0, "built-in graphic preset gain within range");
+            RackSettings rack;
+            rack.enabledEffects = EqualizerEffect;
+            rack.gainsDb = preset.gains;
+            check(chain.publish(rack), "every built-in graphic preset publishes cleanly");
+        }
+        for (const auto &preset : parametric) {
+            check(!preset.bands.empty() && preset.bands.size() <= MaxEqBands, "parametric utility preset has valid size");
+            for (const auto &band : preset.bands)
+                check(validEqBand(band), "built-in parametric preset band is valid");
+            RackSettings rack;
+            rack.enabledEffects = EqualizerEffect;
+            rack.preampDb = preset.preampDb;
+            rack.parametricBands = preset.bands;
+            check(chain.publish(rack), "every built-in parametric preset publishes cleanly");
+        }
     }
     DspChain chain;
     chain.prepare(32000, Block, 1);
@@ -1082,7 +1141,7 @@ void protectionAndCompressorTelemetry() {
     chain.prepare(Rate, Block, 2);
     RackSettings settings;
     settings.enabledEffects = EqualizerEffect;
-    settings.gainsDb[5] = 6;
+    settings.gainsDb[17] = 6;
     settings.effects.compressor = {true, -24, 2, .1, 100, 0, 6, .25};
     settings.limiterEnabled = true;
     check(chain.publish(settings), "publish EQ, compression and limiting");

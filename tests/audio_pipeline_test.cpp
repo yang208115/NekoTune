@@ -881,7 +881,7 @@ class AudioPipelineTest : public QObject {
         EqualizerSettings eq;
         eq.enabled = true;
         eq.autoHeadroom = false;
-        eq.gains[5] = 6;
+        eq.gains[17] = 6;
         dsp.setSettings(eq);
         const auto input = wave(48000, 48000, 1000, .05);
         auto boosted = dsp.process(input);
@@ -917,9 +917,36 @@ class AudioPipelineTest : public QObject {
         auto settings = parseAudioSettings(
             {{"equalizer", QJsonObject{{"preset", "bass"}, {"enabled", true}}}, {"crossfade_seconds", 5}});
         QVERIFY(settings);
+        QCOMPARE(settings.value().equalizer.gains.size(), size_t(31));
         QCOMPARE(settings.value().equalizer.gains[0], 6.0);
         QVERIFY(!parseAudioSettings({{"crossfade_seconds", 13}}));
         QVERIFY(!parseAudioSettings({{"equalizer", QJsonObject{{"gains", QJsonArray{1, 2}}}}}));
+        QVERIFY(!parseAudioSettings({{"equalizer", QJsonObject{{"gains", QJsonArray{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}}}}}));
+        QJsonArray tooMany;
+        for (int i = 0; i < 32; ++i)
+            tooMany.append(0);
+        QVERIFY(!parseAudioSettings({{"equalizer", QJsonObject{{"gains", tooMany}}}}));
+        const auto legacy = parseAudioSettings({{"equalizer", QJsonObject{
+            {"gains", QJsonArray{6, 4, 2, 0, -2, 3, 1, -1, 4, -3}}}}});
+        QVERIFY(legacy);
+        QCOMPARE(legacy.value().equalizer.gains[2], 6.0);
+        QVERIFY(std::abs(legacy.value().equalizer.gains[17] - 3.0) < 1e-12);
+        QCOMPARE(legacy.value().equalizer.gains[30], -3.0);
+        QVERIFY(!parseAudioSettings({{"equalizer", QJsonObject{
+            {"gains", QJsonArray{13, 0, 0, 0, 0, 0, 0, 0, 0, 0}}}}}));
+        QJsonArray legacy24;
+        for (int i = 0; i < 24; ++i)
+            legacy24.append(i == 13 ? 4.5 : 0.0);
+        const auto migrated24 = parseAudioSettings({{"equalizer", QJsonObject{{"gains", legacy24}}}});
+        QVERIFY(migrated24);
+        QVERIFY(std::abs(migrated24.value().equalizer.gains[17] - 4.5) < 1e-12);
+        const auto harman = parseAudioSettings({{"equalizer", QJsonObject{{"preset", "harman_2018"}}}});
+        QVERIFY(harman);
+        QVERIFY(harman.value().equalizer.gains == equalizerPreset("harman_2018"));
+        const auto anime = parseAudioSettings({{"equalizer", QJsonObject{{"preset", "anime"}}}});
+        QVERIFY(anime);
+        QVERIFY(anime.value().equalizer.gains == equalizerPreset("anime"));
+        QVERIFY(!parseAudioSettings({{"equalizer", QJsonObject{{"preset", "nonexistent"}}}}));
         auto config = settings.value();
         config.equalizer.preampDb = std::numeric_limits<double>::quiet_NaN();
         QVERIFY(!validateAudioSettings(config));
@@ -1094,7 +1121,7 @@ class AudioPipelineTest : public QObject {
     void parametricMigrationPreviewsAndApoPresets() {
         const auto original = parseAudioSettings({{"equalizer", QJsonObject{
             {"enabled", true}, {"auto_headroom", true}, {"preamp_db", -2.5},
-            {"gains", QJsonArray{1, 2, 3, 4, 0, -1, -2, -3, 2, 0}}}}});
+            {"gains", QJsonArray{1, 1.5, 2, 2.5, 3, 3.5, 4, 2, 0, -0.5, -1, -1.5, -2, -2.5, -3, -1, 0, 1, 2, 1.5, 1, 0.5, 0, -0.5, -1, 0, 0.5, 1, 1.5, 2, 0}}}}});
         QVERIFY(original);
         const auto &legacy = original.value();
         QVERIFY(!audioSettingsJson(legacy).value("equalizer").toObject().contains("mode"));
@@ -1118,8 +1145,8 @@ class AudioPipelineTest : public QObject {
         QVERIFY(service.update(promoted));
         const auto migrated = service.settings();
         QVERIFY(migrated.equalizer.parametric);
-        QCOMPARE(migrated.equalizer.parametric->preset.bands.size(), size_t(10));
-        QCOMPARE(migrated.equalizer.parametric->preset.bands[3].filter.gainDb, 4.);
+        QCOMPARE(migrated.equalizer.parametric->preset.bands.size(), size_t(31));
+        QCOMPARE(migrated.equalizer.parametric->preset.bands[6].filter.gainDb, 4.);
         QCOMPARE(migrated.equalizer.parametric->preset.preampDb, -2.5);
         QVERIFY(migrated.equalizer.parametric->autoHeadroom);
         QCOMPARE(saves, 1);

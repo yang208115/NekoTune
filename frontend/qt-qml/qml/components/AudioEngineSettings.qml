@@ -16,7 +16,6 @@ Item {
     readonly property var settings: controller ? (controller.audioSettings || ({})) : ({})
     readonly property bool hasAudioSettings: Boolean(controller) && Object.keys(settings).length > 0
     readonly property var eq: settings.equalizer || ({})
-    readonly property bool professional: eq.mode === "parametric"
     readonly property var replayGain: settings.replay_gain || ({})
     readonly property var replayStatus: settings.replay_gain_status || ({})
     readonly property var analysis: settings.loudness_analysis || ({})
@@ -26,12 +25,9 @@ Item {
     readonly property var convolution: settings.convolution || ({})
     readonly property var convolutionStatus: settings.convolution_status || ({})
     readonly property var signalPath: settings.signal_path || ({})
-    readonly property var gains: eq.gains || [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    property var pendingGains: null
-    readonly property var shownGains: pendingGains || gains
-    readonly property var frequencies: settings.frequencies || [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
-    readonly property var presetValues: [[0,0,0,0,0,0,0,0,0,0], [6,5,4,2,0,0,0,0,0,0], [-2,-2,-1,0,2,3,3,2,0,-1], [0,0,0,-1,-1,0,1,3,4,4]]
-    readonly property var presetNames: ["flat", "bass", "vocal", "bright"]
+    readonly property var frequencies: settings.frequencies || [20, 25, 31, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000, 20000]
+    readonly property var allBuiltinEqPresets: settings.builtin_eq_presets || []
+    property bool promotedParametric: false
 
     readonly property var builtinDefaultOrder: ["equalizer", "compressor", "crossfeed", "stereo_field", "channel_matrix", "convolution"]
     readonly property var builtinModuleIds: ["dsp_rack", "signal_path", "output", "replay_gain", "playback", "equalizer", "compressor", "crossfeed", "stereo_field", "channel_matrix", "convolution"]
@@ -172,24 +168,28 @@ Item {
             activeModule = "dsp_rack"
     }
 
+    onActiveModuleChanged: {
+        if (activeModule !== "equalizer")
+            promotedParametric = false
+        else
+            ensureParametricMode()
+    }
+    onHasAudioSettingsChanged: ensureParametricMode()
+    onEqChanged: {
+        if (eq.mode === "parametric" && Boolean(eq.parametric))
+            promotedParametric = false
+        else
+            ensureParametricMode()
+    }
+
     function t(key) { return translator.text(key, translator.language) }
-    function chooseEqMode(mode) {
-        gainTimer.stop(); preampTimer.stop(); pendingGains = null
-        if (controller)
-            controller.setEqualizer({mode: mode})
-    }
-    function presetIndex() {
-        for (let i = 0; i < presetValues.length; ++i) {
-            if (presetValues[i].every((value, band) => Math.abs(value - root.gains[band]) < 0.01))
-                return i
+    function ensureParametricMode() {
+        if (!controller || !connected || !hasAudioSettings || !settings.equalizer_supported)
+            return
+        if (activeModule === "equalizer" && (eq.mode !== "parametric" || !eq.parametric) && !promotedParametric) {
+            promotedParametric = true
+            controller.setEqualizer({mode: "parametric"})
         }
-        return 4
-    }
-    function queueGain(index, value) {
-        let values = shownGains.slice()
-        values[index] = Math.round(value * 10) / 10
-        pendingGains = values
-        gainTimer.restart()
     }
     function isEffectOn(effectId) {
         if (effectId === "replay_gain")
@@ -232,7 +232,10 @@ Item {
         if (nodes[effectId]) {
             submitRack({id: effectId, enabled: nextEnabled}, true)
         } else if (effectId === "equalizer") {
-            controller.setEqualizer({enabled: nextEnabled})
+            const patch = {enabled: nextEnabled}
+            if (eq.mode !== "parametric" || !eq.parametric)
+                patch.mode = "parametric"
+            controller.setEqualizer(patch)
         } else if (effectId === "convolution") {
             dspErrorText = ""
             controller.setConvolution({enabled: nextEnabled})
@@ -340,18 +343,9 @@ Item {
 
     readonly property var currentMeta: moduleMeta(activeModule)
 
-    Timer {
-        id: gainTimer
-        interval: 50
-        onTriggered: if (root.controller && root.pendingGains) root.controller.setEqualizer({gains: root.pendingGains})
-    }
     Connections {
         target: root.controller
         ignoreUnknownSignals: true
-        function onAudioSettingsChanged() {
-            if (!gainTimer.running)
-                root.pendingGains = null
-        }
         function onConvolutionEditFinished(error) {
             if (root.activeModule !== "convolution")
                 root.dspErrorText = error ? root.t(error) : ""
@@ -1077,7 +1071,7 @@ Item {
                             }
                         }
 
-                        // 6. Equalizer (Basic 10-band & Parametric Pro)
+                        // 6. Equalizer (Unified 31-band Parametric & Presets)
                         Rectangle {
                             Layout.fillWidth: true
                             visible: root.activeModule === "equalizer" && root.hasAudioSettings
@@ -1102,42 +1096,22 @@ Item {
                                     wrapMode: Text.WordWrap
                                 }
 
-                                RowLayout {
+                                ToggleSwitch {
+                                    id: eqEnableCheck
+                                    objectName: "audioEqualizerEnabled"
                                     Layout.fillWidth: true
-                                    spacing: Theme.spaceSm
-
-                                    ToggleSwitch {
-                                        id: eqEnableCheck
-                                        objectName: "audioEqualizerEnabled"
-                                        Layout.fillWidth: true
-                                        text: root.t("audio_eq_enable")
-                                        checked: Boolean(root.eq.enabled)
-                                        enabled: root.connected && Boolean(root.settings.equalizer_supported)
-                                        Accessible.name: text
-                                        onClicked: {
-                                            const next = checked
-                                            checked = Qt.binding(() => Boolean(root.eq.enabled))
-                                            if (root.controller)
-                                                root.controller.setEqualizer({enabled: next})
-                                        }
-                                    }
-
-                                    RowLayout {
-                                        spacing: Theme.spaceXs
-                                        enabled: root.connected && Boolean(root.settings.equalizer_supported) && !parametricEditor.pending && !parametricEditor.dragStart
-                                        TextButton {
-                                            objectName: "audioEqBasic"
-                                            text: root.t("audio_eq_basic")
-                                            subtle: root.professional
-                                            cornerRadius: Theme.glassRadiusSm
-                                            onClicked: if (root.professional) root.chooseEqMode("basic")
-                                        }
-                                        TextButton {
-                                            objectName: "audioEqProfessional"
-                                            text: root.t("audio_eq_professional")
-                                            subtle: !root.professional
-                                            cornerRadius: Theme.glassRadiusSm
-                                            onClicked: if (!root.professional) root.chooseEqMode("parametric")
+                                    text: root.t("audio_eq_enable")
+                                    checked: Boolean(root.eq.enabled)
+                                    enabled: root.connected && Boolean(root.settings.equalizer_supported)
+                                    Accessible.name: text
+                                    onClicked: {
+                                        const next = checked
+                                        checked = Qt.binding(() => Boolean(root.eq.enabled))
+                                        if (root.controller) {
+                                            const patch = {enabled: next}
+                                            if (root.eq.mode !== "parametric" || !root.eq.parametric)
+                                                patch.mode = "parametric"
+                                            root.controller.setEqualizer(patch)
                                         }
                                     }
                                 }
@@ -1146,116 +1120,15 @@ Item {
                                     id: parametricEditor
                                     objectName: "parametricEqEditor"
                                     Layout.fillWidth: true
-                                    visible: root.professional
                                     enabled: root.connected && Boolean(root.settings.equalizer_supported)
                                     controller: root.controller
                                     translator: root.translator
                                     parameters: root.eq.parametric
+                                    eqEnabled: Boolean(root.eq.enabled)
                                     presets: root.settings.eq_presets || []
                                     sampleRate: root.settings.sample_rate || 0
-                                }
-
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    visible: !root.professional
-                                    enabled: root.connected && Boolean(root.settings.equalizer_supported) && Boolean(root.eq.enabled)
-                                    spacing: Theme.spaceSm
-
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        Label {
-                                            Layout.fillWidth: true
-                                            text: root.t("audio_eq_preset")
-                                            textFormat: Text.PlainText
-                                            color: Theme.textSecondary
-                                        }
-                                        ChoiceField {
-                                            objectName: "audioEqualizerPreset"
-                                            Layout.preferredWidth: 180
-                                            model: [root.t("audio_eq_flat"), root.t("audio_eq_bass"), root.t("audio_eq_vocal"), root.t("audio_eq_bright"), root.t("audio_eq_custom")]
-                                            currentIndex: root.presetIndex()
-                                            onActivated: if (root.controller && currentIndex < 4) {
-                                                gainTimer.stop(); root.pendingGains = null
-                                                root.controller.setEqualizer({preset: root.presetNames[currentIndex]})
-                                            }
-                                            Accessible.name: root.t("audio_eq_preset")
-                                        }
-                                    }
-
-                                    ToggleSwitch {
-                                        objectName: "audioEqualizerHeadroom"
-                                        text: root.t("audio_eq_headroom")
-                                        checked: root.eq.auto_headroom !== false
-                                        onClicked: if (root.controller) root.controller.setEqualizer({auto_headroom: checked})
-                                        Accessible.name: text
-                                    }
-
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        Label {
-                                            Layout.preferredWidth: 72
-                                            text: root.t("audio_eq_preamp")
-                                            textFormat: Text.PlainText
-                                            color: Theme.textSecondary
-                                        }
-                                        PlayerSlider {
-                                            id: preamp
-                                            objectName: "audioEqualizerPreamp"
-                                            Layout.fillWidth: true; from: -12; to: 12; stepSize: 0.5
-                                            baseColor: Theme.glassBorder
-                                            activeColor: Theme.accentPrimary
-                                            value: root.eq.preamp_db || 0
-                                            onMoved: preampTimer.restart()
-                                            Accessible.name: root.t("audio_eq_preamp")
-                                        }
-                                        Label {
-                                            Layout.preferredWidth: 60
-                                            horizontalAlignment: Text.AlignRight
-                                            text: preamp.value.toFixed(1) + " dB"
-                                            textFormat: Text.PlainText
-                                            color: Theme.textSecondary
-                                        }
-                                        Timer {
-                                            id: preampTimer
-                                            interval: 50
-                                            onTriggered: if (root.controller) root.controller.setEqualizer({preamp_db: preamp.value})
-                                        }
-                                    }
-
-                                    Repeater {
-                                        model: 10
-                                        delegate: RowLayout {
-                                            id: band
-                                            required property int index
-                                            readonly property int frequency: root.frequencies[index]
-                                            Layout.fillWidth: true
-                                            enabled: Boolean((root.settings.available_bands || [])[index])
-                                            Label {
-                                                Layout.preferredWidth: 72
-                                                text: band.frequency < 1000 ? band.frequency + " Hz" : band.frequency / 1000 + " kHz"
-                                                textFormat: Text.PlainText
-                                                color: Theme.textSecondary
-                                            }
-                                            PlayerSlider {
-                                                objectName: "audioEqualizerBand" + band.index
-                                                Layout.fillWidth: true; from: -12; to: 12; stepSize: 0.5
-                                                baseColor: Theme.glassBorder
-                                                activeColor: Theme.accentPrimary
-                                                value: root.shownGains[band.index]
-                                                onMoved: root.queueGain(band.index, value)
-                                                Accessible.name: band.frequency + " Hz"
-                                                ToolTip.visible: hovered && !band.enabled
-                                                ToolTip.text: root.t("audio_eq_band_unavailable")
-                                            }
-                                            Label {
-                                                Layout.preferredWidth: 60
-                                                horizontalAlignment: Text.AlignRight
-                                                text: Number(root.shownGains[band.index]).toFixed(1) + " dB"
-                                                textFormat: Text.PlainText
-                                                color: Theme.textSecondary
-                                            }
-                                        }
-                                    }
+                                    standardFrequencies: root.frequencies
+                                    builtinPresets: root.allBuiltinEqPresets
                                 }
                             }
                         }
