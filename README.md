@@ -36,7 +36,7 @@ NekoTune 是一款本地优先的 Linux／Windows 桌面音乐播放器，使用
 - CMake 3.28+、支持 C++20 的编译器和 `pkg-config`。
 - Qt 6.6+：Core、Gui、Widgets、Network、Sql、Multimedia、Quick、Qml、QuickControls2、Test、QuickTest；保持音高的倍速功能需要 Qt 6.10+，Linux 发布工作流使用 6.11.2。
 - Linux 桌面集成另需 Qt DBus 开发包；自动化总线测试需要 `dbus-run-session`，可选安装 `playerctl` 验证客户端互操作。
-- Zlib 和 FFmpeg 开发库：`libavformat`、`libavutil`、`libavcodec`、`libswresample`、`libavfilter`。
+- Zlib 和 FFmpeg 开发库：`libavformat`、`libavutil`、`libavcodec`、`libswresample`。
 - QtKeychain 0.17+ 的 Qt6 开发包，CMake 包名为 `Qt6Keychain`。
 - Linux 还需 `libsecret-1` 开发库，用于读取并迁移旧版系统密钥库条目。建议安装 `libpulse` 14+ 开发库（Debian/Ubuntu：`libpulse-dev`），以便直接选择同一声卡下的耳机／扬声器端口；兼容 PulseAudio 和 PipeWire 的 Pulse 服务，未编入此支持时仍可选择 Qt 音频设备。
 - 扩展以 C++ 原生库在后端进程内加载，不需要 Node.js。原生扩展使用 SDK 3.0.0 与清单 `apiVersion: 3`，纯界面与主题包接受 `apiVersion` 1–3。扩展运行时支持 Linux 和 Windows x86_64，扩展必须与宿主使用同一工具链和 Qt 小版本构建，详见 [扩展文档](docs/extensions.md)。
@@ -98,7 +98,7 @@ NEKOTUNE_SOCKET="$nekotune_profile/nekotune.sock" \
 
 底部播放栏的 `1.0×` 入口可选择 0.5×–2.0×（每档 0.25×），保持音高；设置页可选择速度或恢复 1.0×。速度全局保存，切歌和重启后沿用，不写入单曲。歌词与进度跟随媒体实际位置，MPRIS 只读展示当前速度。
 
-默认播放引擎使用 FFmpeg 解码、连续 PCM 管线与 `QAudioSink` 输出，支持无缝播放、自然换曲淡入淡出和应用内 10 段 EQ。设置中的后端偏好在重启后生效；当前源尚未输出音频时，特定格式／解码初始化错误可回退 Qt 一次。
+默认播放引擎使用 FFmpeg 解码、连续 PCM 管线与 `QAudioSink` 输出，支持无缝播放、自然换曲淡入淡出和应用内 EQ，包含基础 10 段及支持 APO / AutoEQ 文本的专业参数化模式。设置中的后端偏好在重启后生效；当前源尚未输出音频时，特定格式／解码初始化错误可回退 Qt 一次。
 
 ReplayGain／响度均衡默认关闭，支持单曲、专辑和预增益；优先采用已有标签，缺少数据时可从设置页启动可取消的后台分析。结果仅存入应用缓存，播放期间降低分析负载，不修改原音频。Crossfade 两路分别应用增益，再经 EQ 和统一限幅；Qt 后端明确旁路。详见 [音频引擎](docs/audio-engine.md)。
 

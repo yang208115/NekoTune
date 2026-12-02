@@ -1,28 +1,136 @@
 #include "application/playback/audio_settings_service.h"
 namespace nekotune {
+namespace {
+audio::EqPreset legacyPreset(const EqualizerSettings &eq, int sampleRate) {
+    auto bands = audio::legacyEqBands(eq.gains, sampleRate > 0 ? sampleRate : 48000);
+    for (auto &band : bands)
+        band.filter.q = std::clamp(band.filter.q, audio::MinEqQ, audio::MaxEqQ);
+    return {eq.preampDb, {bands.begin(), bands.end()}};
+}
+void initializeParametric(EqualizerSettings &eq, int sampleRate) {
+    if (eq.parametricMode && !eq.parametric)
+        eq.parametric = ParametricEqualizer{legacyPreset(eq, sampleRate), eq.autoHeadroom};
+}
+} // namespace
 AudioSettingsService::AudioSettingsService(IPlaybackBackend &backend, PlayerEngine &player, AudioSettings settings,
                                            Saver save)
     : m_backend(backend), m_player(player), m_settings(std::move(settings)), m_startupPreference(m_settings.backend),
       m_save(std::move(save)) {
+    initializeParametric(m_settings.equalizer, sampleRate());
     m_player.setCrossfadeSeconds(m_settings.crossfadeSeconds);
     m_backend.setEqualizer(m_settings.equalizer);
+    m_backend.setEffectsRack(m_settings.effectsRack);
     m_backend.setReplayGain(m_settings.replayGain);
+    m_eqPreviewTimer.setSingleShot(true);
+    m_eqPreviewTimer.setInterval(600);
+    connect(&m_eqPreviewTimer, &QTimer::timeout, this, &AudioSettingsService::clearEqPreview);
     connect(&backend, &IPlaybackBackend::backendChanged, this, &AudioSettingsService::changed);
+    connect(&backend, &IPlaybackBackend::resamplerBypassChanged, this, &AudioSettingsService::changed);
     connect(&backend, &IPlaybackBackend::replayGainChanged, this, &AudioSettingsService::changed);
 }
-Result<void> AudioSettingsService::update(const AudioSettings &settings) {
+Result<void> AudioSettingsService::update(AudioSettings settings) {
+    initializeParametric(settings.equalizer, sampleRate());
     auto valid = validateAudioSettings(settings);
     if (!valid)
         return valid;
-    if (settings == m_settings)
+    if (settings == m_settings) {
+        clearEqPreview();
         return {};
-    if (m_save && !m_save(settings))
+    }
+    if (m_save && !m_save(settings)) {
+        clearEqPreview();
         return failure("Unable to save audio settings", ErrorCode::Storage);
-    m_settings = settings;
-    m_player.setCrossfadeSeconds(settings.crossfadeSeconds);
-    m_backend.setEqualizer(settings.equalizer);
-    m_backend.setReplayGain(settings.replayGain);
+    }
+    const bool equalizerChanged = m_eqPreview || settings.equalizer != m_settings.equalizer;
+    const bool rackChanged = settings.effectsRack != m_settings.effectsRack;
+    m_eqPreview.reset();
+    m_eqPreviewTimer.stop();
+    m_settings = std::move(settings);
+    m_player.setCrossfadeSeconds(m_settings.crossfadeSeconds);
+    if (equalizerChanged)
+        m_backend.setEqualizer(m_settings.equalizer);
+    if (rackChanged)
+        m_backend.setEffectsRack(m_settings.effectsRack);
+    m_backend.setReplayGain(m_settings.replayGain);
     emit changed();
     return {};
+}
+
+Result<void> AudioSettingsService::previewEqualizer(const EqualizerSettings &equalizer) {
+    if (!capabilities().equalizer)
+        return failure("Equalizer unavailable", ErrorCode::Unavailable);
+    if (!equalizer.parametricMode || !equalizer.parametric)
+        return failure("Parametric settings required");
+    if (const auto valid = validateEqualizerSettings(equalizer); !valid)
+        return valid;
+    if (m_eqPreview != equalizer) {
+        m_eqPreview = equalizer;
+        m_backend.setEqualizer(equalizer);
+    }
+    m_eqPreviewTimer.start();
+    return {};
+}
+
+void AudioSettingsService::clearEqPreview() {
+    if (!m_eqPreview)
+        return;
+    m_eqPreview.reset();
+    m_eqPreviewTimer.stop();
+    m_backend.setEqualizer(m_settings.equalizer);
+}
+
+Result<AudioSettingsService::EqImportResult> AudioSettingsService::importEqPreset(QString name, const QString &text) {
+    name = name.trimmed();
+    if (name.isEmpty() || name.size() > MaxEqPresetName)
+        return failure("Preset name must contain 1 to 80 characters");
+    const auto bytes = text.toUtf8();
+    if (bytes.size() > qsizetype(audio::MaxApoTextSize))
+        return failure("EQ preset text is too large");
+    auto report = audio::parseApoPreset({bytes.constData(), std::size_t(bytes.size())});
+    if (!report.hasPreamp && report.preset.bands.empty())
+        return EqImportResult{{}, std::move(report)};
+    if (m_settings.eqPresets.size() == MaxEqPresets)
+        return failure("The EQ preset library is full");
+    const auto exists = [this](const QString &candidate) {
+        return std::any_of(m_settings.eqPresets.begin(), m_settings.eqPresets.end(), [&](const auto &entry) {
+            return candidate.compare(entry.name, Qt::CaseInsensitive) == 0;
+        });
+    };
+    auto unique = name;
+    for (int i = 2; exists(unique); ++i) {
+        const auto suffix = QStringLiteral(" (%1)").arg(i);
+        unique = name.left(MaxEqPresetName - suffix.size()) + suffix;
+    }
+    auto next = m_settings;
+    next.eqPresets.push_back({unique, report.preset});
+    next.equalizer.parametric = ParametricEqualizer{report.preset, false};
+    next.equalizer.parametricMode = true;
+    if (const auto result = update(std::move(next)); !result)
+        return result.error();
+    return EqImportResult{std::move(unique), std::move(report)};
+}
+
+Result<void> AudioSettingsService::loadEqPreset(const QString &name) {
+    const auto it = std::find_if(m_settings.eqPresets.begin(), m_settings.eqPresets.end(),
+                                 [&](const auto &entry) { return entry.name == name; });
+    if (it == m_settings.eqPresets.end())
+        return failure("Unknown EQ preset");
+    auto next = m_settings;
+    next.equalizer.parametric = ParametricEqualizer{it->preset, false};
+    next.equalizer.parametricMode = true;
+    return update(std::move(next));
+}
+
+Result<void> AudioSettingsService::removeEqPreset(const QString &name) {
+    auto next = m_settings;
+    if (!std::erase_if(next.eqPresets, [&](const auto &entry) { return entry.name == name; }))
+        return failure("Unknown EQ preset");
+    return update(std::move(next));
+}
+
+QString AudioSettingsService::exportEqPreset() const {
+    const auto &eq = m_settings.equalizer;
+    const auto preset = eq.parametricMode && eq.parametric ? eq.parametric->preset : legacyPreset(eq, sampleRate());
+    return QString::fromStdString(audio::exportApoPreset(preset));
 }
 } // namespace nekotune

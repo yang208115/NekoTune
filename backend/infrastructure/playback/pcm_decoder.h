@@ -1,5 +1,5 @@
 #pragma once
-#include "domain/playback/playback_backend.h"
+#include "infrastructure/playback/audio_decoder.h"
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
@@ -7,33 +7,20 @@
 #include <thread>
 #include <vector>
 namespace nekotune {
-struct DecodedAudioInfo {
-    int sampleRate = 0;
-    qint64 durationMs = 0;
-    qint64 decodedFrames = 0;
-    bool seekable = false;
-    bool ready = false;
-    bool eof = false;
-    bool fallbackEligible = false;
-    QString error;
-    AudioMetadata metadata;
-    ReplayGainData replayGain;
-};
 // One decoder owns all FFmpeg input state. Native-rate stereo float samples are
 // buffered so the render side can preserve one resampler across gapless sources.
-class PcmDecoder final {
+class PcmDecoder final : public IAudioDecoder {
   public:
     // Zero selects the local-file (3 MiB) or network (8 MiB) buffer budget.
-    PcmDecoder(QUrl source, qint64 seekMs = 0, size_t capacityBytes = 0);
-    ~PcmDecoder();
+    PcmDecoder(QUrl source, qint64 seekMs = 0, size_t capacityBytes = 0, std::function<void()> wake = {});
+    ~PcmDecoder() override;
     PcmDecoder(const PcmDecoder &) = delete;
     PcmDecoder &operator=(const PcmDecoder &) = delete;
-    DecodedAudioInfo info() const;
-    size_t available() const; // stereo frames
-    size_t read(float *destination, size_t frames);
-    void cancel();
-    void updateReplayGainData(const ReplayGainData &analysis);
-    const QUrl source;
+    DecodedAudioInfo info() const override;
+    size_t available() const override; // stereo frames
+    size_t read(float *destination, size_t frames) override;
+    void cancel() override;
+    void updateReplayGainData(const ReplayGainData &analysis) override;
 
   private:
     void decode(qint64 seekMs);
@@ -48,6 +35,7 @@ class PcmDecoder final {
     // Allocated before starting the decoder; neither thread reallocates PCM blocks.
     std::vector<float> m_buffer;
     size_t m_offset = 0, m_samples = 0;
+    std::function<void()> m_wake;
     std::thread m_thread;
 };
 } // namespace nekotune

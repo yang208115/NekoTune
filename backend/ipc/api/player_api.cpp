@@ -30,7 +30,7 @@ void registerPlayerApi(IpcRouter &router, ApiContext &api) {
     router.registerMethod("player.audio_settings", [&api](const auto &, auto done) {
         done(api.audioSettings ? success(api.audioSettingsStatus()) : error(failure("Audio settings unavailable", ErrorCode::Unavailable)));
     });
-    for (const auto &method : {QString("player.set_audio_backend"), QString("player.set_transition"), QString("player.set_equalizer"), QString("player.set_replay_gain")}) {
+    for (const auto &method : {QString("player.set_audio_backend"), QString("player.set_transition"), QString("player.set_equalizer"), QString("player.set_replay_gain"), QString("player.set_dsp_rack")}) {
         router.registerMethod(method, [&api, method](const QJsonObject &params, auto done) {
             if (!api.audioSettings) { done(error(failure("Audio settings unavailable", ErrorCode::Unavailable))); return; }
             QJsonObject patch;
@@ -40,10 +40,81 @@ void registerPlayerApi(IpcRouter &router, ApiContext &api) {
             } else if (method == "player.set_transition") {
                 if (!params.contains("crossfade_seconds")) { done(error(failure("crossfade_seconds is required"))); return; }
                 patch.insert("crossfade_seconds", params.value("crossfade_seconds"));
-            } else patch.insert(method == "player.set_replay_gain" ? "replay_gain" : "equalizer", params);
+            } else if (method == "player.set_dsp_rack") {
+                patch.insert("effects", params);
+            } else {
+                patch.insert(method == "player.set_replay_gain" ? "replay_gain" : "equalizer", params);
+            }
             const auto candidate = parseAudioSettings(patch, api.audioSettings->settings());
             if (!candidate) { done(error(candidate.error())); return; }
             const auto result = api.audioSettings->update(candidate.value());
+            done(response(result, api.audioSettingsStatus()));
+        }, true);
+    }
+    router.registerMethod("player.preview_equalizer", [&api](const QJsonObject &params, auto done) {
+        if (!api.audioSettings) {
+            done(error(failure("Audio settings unavailable", ErrorCode::Unavailable)));
+            return;
+        }
+        const auto current = api.audioSettings->settings();
+        if (!current.equalizer.parametricMode || !params.value("parametric").isObject()) {
+            done(error(failure("Parametric settings required")));
+            return;
+        }
+        const auto candidate = parseAudioSettings(
+            {{"equalizer", QJsonObject{{"parametric", params.value("parametric")}}}}, current);
+        if (!candidate) {
+            done(error(candidate.error()));
+            return;
+        }
+        done(response(api.audioSettings->previewEqualizer(candidate.value().equalizer), {}));
+    }, true);
+    router.registerMethod("player.import_equalizer_preset", [&api](const QJsonObject &params, auto done) {
+        if (!api.audioSettings) {
+            done(error(failure("Audio settings unavailable", ErrorCode::Unavailable)));
+            return;
+        }
+        if (!params.value("name").isString() || !params.value("text").isString()) {
+            done(error(failure("EQ preset requires name and text")));
+            return;
+        }
+        const auto imported = api.audioSettings->importEqPreset(params.value("name").toString(),
+                                                                  params.value("text").toString());
+        if (!imported) {
+            done(error(imported.error()));
+            return;
+        }
+        const auto &report = imported.value().report;
+        QJsonArray warnings;
+        for (const auto &warning : report.warnings) {
+            if (warnings.size() == 12)
+                break;
+            static constexpr std::array<const char *, 4> reasons{"invalid", "unsupported", "band_limit", "duplicate_preamp"};
+            warnings.append(QJsonObject{{"line", qint64(warning.line)}, {"reason", reasons[std::size_t(warning.reason)]}});
+        }
+        auto data = api.audioSettingsStatus();
+        data.insert("import", QJsonObject{{"name", imported.value().name}, {"bands", qint64(report.preset.bands.size())},
+                                          {"preamp", report.hasPreamp}, {"skipped", qint64(report.skipped)},
+                                          {"unsupported", qint64(report.unsupported)}, {"warnings", warnings}});
+        done(success(data));
+    }, true);
+    router.registerMethod("player.export_equalizer_preset", [&api](const auto &, auto done) {
+        done(api.audioSettings ? success(QJsonObject{{"text", api.audioSettings->exportEqPreset()}})
+                               : error(failure("Audio settings unavailable", ErrorCode::Unavailable)));
+    });
+    for (const bool remove : {false, true}) {
+        router.registerMethod(remove ? "player.remove_equalizer_preset" : "player.load_equalizer_preset",
+                              [&api, remove](const QJsonObject &params, auto done) {
+            if (!api.audioSettings) {
+                done(error(failure("Audio settings unavailable", ErrorCode::Unavailable)));
+                return;
+            }
+            if (!params.value("name").isString()) {
+                done(error(failure("EQ preset name is required")));
+                return;
+            }
+            const auto name = params.value("name").toString();
+            const auto result = remove ? api.audioSettings->removeEqPreset(name) : api.audioSettings->loadEqPreset(name);
             done(response(result, api.audioSettingsStatus()));
         }, true);
     }

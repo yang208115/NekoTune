@@ -197,11 +197,41 @@ Linux MPRIS 的 `Rate` 为只读实际速度，变化发送 `PropertiesChanged`�
 - `player.analyze_loudness`：可选 `ids`（1～10000 个正整数歌曲 ID，去重）；省略时分析可用本地曲库，传入空数组或不存在 ID 返回错误。选中的专辑会扩展至全部已入库成员，跳过已具备数据的组。仅允许一个后台任务，响应立即返回进度；不修改原音频，不自动重新启动。
 - `player.cancel_loudness_analysis`：请求取消当前分析；重复取消安全，停止后 `running` 为 false。已经完成的缓存保留。
 
-以上方法返回 `data.audio_settings`；完整播放状态和 `server.connected` 也包含同一字段。保存成功后发布 `player.audio_settings_changed`，多客户端按确认值同步。配置示例：
+以上方法返回 `data.audio_settings`；完整播放状态和 `server.connected` 也包含同一字段。保存成功后发布 `player.audio_settings_changed`，多客户端按确认值同步。
+
+`resampler_bypassed` 为运行时状态。FFmpeg 后端播放的源与输出设备报告的采样率和立体声布局一致，且没有变速或交叉混音时，该值为 `true`。它随 `player.audio_settings_changed` 更新，不写入音频设置。配置示例：
 
 ```json
-{"audio_settings":{"backend":"ffmpeg","active_backend":"ffmpeg","restart_required":false,"crossfade_seconds":0,"gapless_supported":true,"crossfade_supported":true,"equalizer_supported":true,"sample_rate":48000,"frequencies":[31,62,125,250,500,1000,2000,4000,8000,16000],"available_bands":[true,true,true,true,true,true,true,true,true,true],"equalizer":{"enabled":false,"auto_headroom":true,"preamp_db":0,"gains":[0,0,0,0,0,0,0,0,0,0]}}}
+{"audio_settings":{"backend":"ffmpeg","active_backend":"ffmpeg","restart_required":false,"crossfade_seconds":0,"gapless_supported":true,"crossfade_supported":true,"equalizer_supported":true,"sample_rate":48000,"resampler_bypassed":true,"frequencies":[31,62,125,250,500,1000,2000,4000,8000,16000],"available_bands":[true,true,true,true,true,true,true,true,true,true],"equalizer":{"enabled":false,"auto_headroom":true,"preamp_db":0,"gains":[0,0,0,0,0,0,0,0,0,0]}}}
 ```
+
+专业 EQ 通过 `player.set_equalizer` 的 `mode` 选择，取值为 `basic` 或 `parametric`。首次选择专业模式时，用当前输出采样率下的一倍频程等效 Q 和基础设置初始化专业参数。旧客户端仍可更新 `gains` 或 `preset` 来选择基础模式，两套设置分别保留。全局 `enabled` 适用于当前模式。
+
+```json
+{"mode":"parametric","parametric":{"preamp_db":-3,"auto_headroom":false,"bands":[{"type":"peaking","frequency_hz":1450.5,"q":1.1,"gain_db":2.5,"enabled":true}]}}
+```
+
+`parametric` 传入完整参数集，最多 24 段。类型为 `peaking`、`low_shelf`、`high_shelf`、`low_pass`、`high_pass`、`notch`。频率范围 20–20000 Hz，实际滤波器中心受输出奈奎斯特上限约束。Q 范围 0.05–30，增益范围 −12～+12 dB。低通、高通和陷波仅使用频率与 Q。
+
+- `player.preview_equalizer` 接收 `{ "parametric": {...} }`，只在已启用专业模式的后端临时预听。约 600 ms 未续期即恢复已保存设置，最终值由 `player.set_equalizer` 提交。
+- `player.import_equalizer_preset` 接收 `name` 和 APO `text`，成功后保存并载入专业模式。同名自动添加编号。返回 `data.audio_settings` 和 `data.import`，后者包含 `name`、`bands`、`preamp`、`skipped`、`unsupported` 与最多 12 项带行号的 `warnings`。没有可导入内容时保留当前设置，`name` 为空。
+- `player.export_equalizer_preset` 返回 `data.text`，内容为当前模式的前级增益和滤波器。自动余量是播放器设置。
+- `player.load_equalizer_preset` 与 `player.remove_equalizer_preset` 接收已保存的 `name`。已保存的预设通过 `audio_settings.eq_presets` 返回，最多 8 套。
+
+DSP 机架通过 `player.set_dsp_rack` 保存顺序或局部模块参数，响应和事件通过 `audio_settings.effects` 返回已确认设置。旧配置载入时四个模块默认关闭。`effects_supported` 表示当前后端可运行机架，Qt 后端保留所存配置。`compressor_gain_reduction_db` 为读取状态时最近一个输出回调的正值峰值压缩量，取补偿增益和并联混合前的湿声包络。
+
+```json
+{"order":["equalizer","compressor","crossfeed","stereo_field","channel_matrix"],"compressor":{"enabled":true,"threshold_db":-24,"ratio":4,"attack_ms":10,"release_ms":100,"knee_db":6,"makeup_db":2,"mix":0.8}}
+```
+
+| 模块 | 参数和范围 |
+| --- | --- |
+| `compressor` | `threshold_db` −60～0 dB，`ratio` 1～20，`attack_ms` 0.1～200 ms，`release_ms` 5～2000 ms，`knee_db` 0～24 dB，`makeup_db` −12～24 dB，`mix` 0～1 |
+| `crossfeed` | `amount` 0～1，`cutoff_hz` 20～20000 Hz，实际截止频率受输出奈奎斯特上限约束 |
+| `stereo_field` | `width` 0～2，`mid_db` 和 `side_db` −12～12 dB |
+| `channel_matrix` | 布尔值 `mono`、`swap`、`mute_l`、`mute_r`、`invert_l`、`invert_r`。单声道取左右平均，静音和相位反转作用于矩阵输出 |
+
+带 `order` 的请求须包含五个唯一模块标识。每个模块含布尔值 `enabled`，更改 EQ 开关仍走 `player.set_equalizer`。
 
 实际能力来自运行中的后端，可能因受控回退而不同于保存的偏好；输出采样率为 0 时各频段暂不可用。FFmpeg 当前仅支持原速，`playback_rate_supported` 为 false，不改写已存储的倍速值。手动切歌不使用 Crossfade；预加载不发布 `player.track_changed`，边界到达才提交选择、更新播放次数和歌词。
 

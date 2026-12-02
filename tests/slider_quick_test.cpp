@@ -1,4 +1,5 @@
 #include "controllers/library_controller.h"
+#include "controllers/playback_controller.h"
 #include "extensions/extension_view.h"
 #include "i18n.h"
 #include <QQmlContext>
@@ -14,6 +15,9 @@
 class ComponentTestSetup : public QObject {
     Q_OBJECT
   public:
+    Q_INVOKABLE QVariantList equalizerResponse(const QVariantMap &settings, int rate) const {
+        return m_playback.equalizerResponse(settings, rate);
+    }
     Q_INVOKABLE QString screenshotPath(const QString &name) const {
         const auto directory = qEnvironmentVariable("NEKOTUNE_TEST_SCREENSHOT_DIR");
         return directory.isEmpty() ? QString() : directory + "/" + name + ".png";
@@ -50,6 +54,7 @@ class ComponentTestSetup : public QObject {
     QTemporaryDir m_directory;
     IpcClient m_client;
     LibraryController m_library{m_client};
+    PlaybackController m_playback{m_client};
 };
 
 QUICK_TEST_MAIN_WITH_SETUP(slider, ComponentTestSetup)

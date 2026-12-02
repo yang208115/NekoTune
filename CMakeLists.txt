@@ -28,7 +28,7 @@ find_package(Threads REQUIRED)
 find_package(Qt6Keychain 0.17 CONFIG REQUIRED)
 
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavutil libavcodec libswresample libavfilter)
+pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavutil libavcodec libswresample)
 
 # Linux-only reader for credentials saved by the previous libsecret backend.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

@@ -56,6 +56,10 @@
         <file>qml/components/SettingsPanel.qml</file>
         <file>qml/components/LibraryStorageSettings.qml</file>
         <file>qml/components/AudioEngineSettings.qml</file>
+        <file>qml/components/DspRackSettings.qml</file>
+        <file>qml/components/ParametricEqEditor.qml</file>
+        <file>qml/components/EqResponsePlot.qml</file>
+        <file>qml/components/EqPresetDialog.qml</file>
         <file>qml/components/AiSettingsPanel.qml</file>
         <file>qml/components/TextButton.qml</file>
         <file>qml/components/AppearancePanel.qml</file>

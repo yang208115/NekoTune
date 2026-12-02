@@ -11,6 +11,8 @@ QJsonObject ApiContext::audioSettingsStatus() const {
     settings.insert("gapless_supported", capabilities.gapless);
     settings.insert("crossfade_supported", capabilities.crossfade);
     settings.insert("equalizer_supported", capabilities.equalizer);
+    settings.insert("effects_supported", capabilities.effectsRack);
+    settings.insert("compressor_gain_reduction_db", audioSettings->gainReductionDb());
     settings.insert("replay_gain_supported", capabilities.replayGain);
     const auto gain = audioSettings->replayGainStatus();
     settings.insert("replay_gain_status", QJsonObject{{"gain_db", gain.gainDb}, {"source", gain.source},
@@ -19,6 +21,7 @@ QJsonObject ApiContext::audioSettingsStatus() const {
     settings.insert("loudness_analysis", QJsonObject{{"running", analysis.running}, {"cancelling", analysis.cancelling},
         {"cancelled", analysis.cancelled},
         {"completed", analysis.completed}, {"total", analysis.total}, {"error", analysis.error}});
+    settings.insert("resampler_bypassed", audioSettings->resamplerBypassed());
     settings.insert("sample_rate", audioSettings->sampleRate());
     QJsonArray frequencies, available;
     for (int frequency : EqualizerFrequencies) {

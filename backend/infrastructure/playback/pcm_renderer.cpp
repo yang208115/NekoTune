@@ -1,5 +1,6 @@
 #include "infrastructure/playback/pcm_renderer.h"
 #include "infrastructure/playback/pcm_dsp.h"
+#include "audio_engine/audio_output_device.h"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -11,7 +12,7 @@ extern "C" {
 namespace nekotune {
 namespace {
 struct Reader {
-    std::shared_ptr<PcmDecoder> decoder;
+    std::shared_ptr<IAudioDecoder> decoder;
     SwrContext *resampler = nullptr;
     int rate;
     qint64 nativeRead = 0, nativeOrigin = 0, produced = 0;
@@ -28,7 +29,7 @@ struct Reader {
     std::vector<float> buffer;
     size_t offset = 0;
     static constexpr size_t MaxCapacitySamples = 12 * 1024 * 1024 / sizeof(float);
-    explicit Reader(std::shared_ptr<PcmDecoder> source, int sampleRate) : decoder(std::move(source)), rate(sampleRate) {}
+    explicit Reader(std::shared_ptr<IAudioDecoder> source, int sampleRate) : decoder(std::move(source)), rate(sampleRate) {}
     ~Reader() { swr_free(&resampler); }
     size_t available() const { return (buffer.size() - offset) / 2; }
     qint64 expected() const {
@@ -52,7 +53,8 @@ struct Reader {
             return;
         // Reserve only the active lookahead plus one conversion block.
         buffer.reserve(std::min(MaxCapacitySamples, target * 2 + 8192));
-        if (!resampler) {
+        const bool direct = audio::canBypassResampler(info.sampleRate, rate, true, false);
+        if (!direct && !resampler) {
             AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
             if (swr_alloc_set_opts2(&resampler, &stereo, AV_SAMPLE_FMT_FLT, rate, &stereo, AV_SAMPLE_FMT_FLT,
                                     info.sampleRate, 0, nullptr) < 0 ||
@@ -71,6 +73,10 @@ struct Reader {
                 break;
             budget -= count;
             nativeRead += qint64(count);
+            if (direct) {
+                append(std::span(input).first(count * 2));
+                continue;
+            }
             std::vector<float> output(size_t(swr_get_out_samples(resampler, int(count))) * 2);
             uint8_t *destination = reinterpret_cast<uint8_t *>(output.data());
             const uint8_t *source = reinterpret_cast<const uint8_t *>(input.data());
@@ -83,7 +89,7 @@ struct Reader {
             append(output);
         }
         if (drain && decoder->info().eof && !decoder->available()) {
-            for (;;) {
+            while (resampler) {
                 std::vector<float> output(size_t(std::max(4096, swr_get_out_samples(resampler, 0))) * 2);
                 uint8_t *destination = reinterpret_cast<uint8_t *>(output.data());
                 const int converted = swr_convert(resampler, &destination, int(output.size() / 2), nullptr, 0);
@@ -107,10 +113,10 @@ struct PcmRenderer::Impl {
     bool authorized = false, done = false, fading = false, awaitingPlan = true, followingFinal = false;
     qint64 frames = 0, fadeFrames = 0, faded = 0;
     std::vector<PcmBoundary> boundaries;
-    explicit Impl(int sampleRate, std::shared_ptr<PcmDecoder> decoder)
+    explicit Impl(int sampleRate, std::shared_ptr<IAudioDecoder> decoder)
         : rate(sampleRate), current(std::make_unique<Reader>(std::move(decoder), sampleRate)) {}
     void startBoundary(qint64 frame) {
-        boundaries.push_back({frame, request.token, next->decoder->source, next->decoder->info(), {}, false});
+        boundaries.push_back({frame, request.token, next->decoder->source, next->decoder->info(), {}, false, fading});
     }
     void releaseBoundary(qint64 frame) {
         PcmBoundary event;
@@ -145,8 +151,10 @@ struct PcmRenderer::Impl {
             if (next->available() < missing && next->decoder->info().eof && !next->decoder->available())
                 next->fill(missing, true); // Final sub-filter-length sources still need their drain.
             if (next->available() >= missing) {
-                current->append(std::span(next->data(), missing * 2));
-                next->consume(missing);
+                if (missing) {
+                    current->append(std::span(next->data(), missing * 2));
+                    next->consume(missing);
+                }
                 next->produced -= qint64(missing);
                 current->drained = true;
                 current->handedOff = true;
@@ -168,10 +176,10 @@ struct PcmRenderer::Impl {
         }
     }
 };
-PcmRenderer::PcmRenderer(int rate, std::shared_ptr<PcmDecoder> current)
+PcmRenderer::PcmRenderer(int rate, std::shared_ptr<IAudioDecoder> current)
     : d(std::make_unique<Impl>(rate, std::move(current))) {}
 PcmRenderer::~PcmRenderer() = default;
-void PcmRenderer::preload(std::shared_ptr<PcmDecoder> decoder, const PreloadRequest &request) {
+void PcmRenderer::preload(std::shared_ptr<IAudioDecoder> decoder, const PreloadRequest &request) {
     if (!canPreload())
         return;
     d->next = std::make_unique<Reader>(std::move(decoder), d->rate);

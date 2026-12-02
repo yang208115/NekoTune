@@ -1,5 +1,5 @@
 #pragma once
-#include "infrastructure/playback/pcm_decoder.h"
+#include "infrastructure/playback/audio_decoder.h"
 #include <memory>
 #include <vector>
 namespace nekotune {
@@ -10,14 +10,15 @@ struct PcmBoundary {
     DecodedAudioInfo info;
     QUrl releasedSource;
     bool ended = false;
+    bool mixing = false;
 };
 // Deterministic render core. Its clock advances only through returned PCM frames;
 // the output adapter publishes boundaries after its device clock consumes them.
 class PcmRenderer final {
   public:
-    PcmRenderer(int sampleRate, std::shared_ptr<PcmDecoder> current);
+    PcmRenderer(int sampleRate, std::shared_ptr<IAudioDecoder> current);
     ~PcmRenderer();
-    void preload(std::shared_ptr<PcmDecoder> decoder, const PreloadRequest &request);
+    void preload(std::shared_ptr<IAudioDecoder> decoder, const PreloadRequest &request);
     void authorize(quint64 token);
     bool canPreload() const;
     bool hasScheduledTransition() const;

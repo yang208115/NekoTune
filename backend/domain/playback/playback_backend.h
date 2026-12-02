@@ -60,9 +60,12 @@ class IPlaybackBackend : public QObject {
     virtual void authorizeTransition(quint64) {}
     virtual void finishAfterCurrent() {}
     virtual void setEqualizer(const EqualizerSettings &) {}
+    virtual void setEffectsRack(const audio::EffectsRackSettings &) {}
+    virtual float gainReductionDb() const { return 0; }
     virtual void setReplayGain(const ReplayGainSettings &) {}
     virtual ReplayGainData replayGainData() const { return {}; }
     virtual void updateReplayGainData(const QUrl &, const ReplayGainData &) {}
+    virtual bool resamplerBypassed() const { return false; }
     virtual int outputSampleRate() const { return 0; }
     virtual void setSource(const QUrl &url) = 0;
     virtual QUrl source() const = 0;
@@ -92,6 +95,7 @@ class IPlaybackBackend : public QObject {
     virtual void shutdown() { stop(); setSource({}); }
   signals:
     void backendChanged();
+    void resamplerBypassChanged();
     void replayGainChanged();
     void decoderFailure(const QString &message, bool fallbackEligible);
     void nextReady(quint64 token);

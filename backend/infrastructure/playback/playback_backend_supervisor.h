@@ -84,6 +84,12 @@ class PlaybackBackendSupervisor final : public IPlaybackBackend {
         m_equalizer = settings;
         m_active->setEqualizer(settings);
     }
+    void setEffectsRack(const audio::EffectsRackSettings &settings) override {
+        m_effectsRack = settings;
+        m_active->setEffectsRack(settings);
+    }
+    float gainReductionDb() const override { return m_active->gainReductionDb(); }
+    bool resamplerBypassed() const override { return m_active->resamplerBypassed(); }
     int outputSampleRate() const override { return m_active->outputSampleRate(); }
     void setReplayGain(const ReplayGainSettings &settings) override {
         m_replayGain = settings; m_active->setReplayGain(settings);
@@ -102,6 +108,7 @@ class PlaybackBackendSupervisor final : public IPlaybackBackend {
     std::unique_ptr<IPlaybackBackend> m_active;
     QSet<QUrl> m_sources;
     EqualizerSettings m_equalizer;
+    audio::EffectsRackSettings m_effectsRack;
     ReplayGainSettings m_replayGain;
     double m_volume = .8, m_rate = 1;
     bool m_captureEnabled = false;

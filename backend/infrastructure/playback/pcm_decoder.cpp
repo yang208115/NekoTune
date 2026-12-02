@@ -30,10 +30,11 @@ QString tag(AVDictionary *tags, const char *name) {
     return entry ? QString::fromUtf8(entry->value) : QString{};
 }
 } // namespace
-PcmDecoder::PcmDecoder(QUrl url, qint64 seekMs, size_t capacityBytes)
-    : source(std::move(url)),
+PcmDecoder::PcmDecoder(QUrl url, qint64 seekMs, size_t capacityBytes, std::function<void()> wake)
+    : IAudioDecoder(std::move(url)),
       m_buffer(std::max<size_t>((capacityBytes ? capacityBytes : (source.isLocalFile() ? 3 : 8) * 1024 * 1024) /
-                                   sizeof(float), 8192) & ~size_t(1)) {
+                                   sizeof(float), 8192) & ~size_t(1)),
+      m_wake(std::move(wake)) {
     static std::once_flag networkInitialization;
     std::call_once(networkInitialization, [] { avformat_network_init(); });
     m_thread = std::thread([this, seekMs] { decode(seekMs); });
@@ -94,6 +95,11 @@ bool PcmDecoder::append(std::span<const float> samples) {
         m_samples += count;
         m_info.decodedFrames += qint64(count / 2);
         samples = samples.subspan(count);
+        if (m_wake) {
+            lock.unlock();
+            m_wake();
+            lock.lock();
+        }
     }
     return true;
 }
@@ -111,10 +117,14 @@ void PcmDecoder::decode(qint64 seekMs) {
         av_frame_free(&frame);
     };
     auto fail = [&](int code, bool eligible = false) {
-        std::lock_guard lock(m_mutex);
-        m_info.error = avError(code);
-        m_info.fallbackEligible = eligible;
-        m_info.eof = true;
+        {
+            std::lock_guard lock(m_mutex);
+            m_info.error = avError(code);
+            m_info.fallbackEligible = eligible;
+            m_info.eof = true;
+        }
+        if (m_wake)
+            m_wake();
     };
     if (!format || !packet || !frame) {
         fail(AVERROR(ENOMEM));
@@ -176,14 +186,20 @@ void PcmDecoder::decode(qint64 seekMs) {
         return;
     }
     AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
-    result = swr_alloc_set_opts2(&converter, &stereo, AV_SAMPLE_FMT_FLT, codec->sample_rate, &codec->ch_layout,
-                                 codec->sample_fmt, codec->sample_rate, 0, nullptr);
-    if (result >= 0)
-        result = swr_init(converter);
-    if (result < 0) {
-        fail(result, true);
-        cleanup();
-        return;
+    // Legacy stereo WAV may omit a channel mask. FFmpeg's default order for
+    // two unspecified channels is the same FL/FR order as the output.
+    const bool stereoLayout = av_channel_layout_compare(&stereo, &codec->ch_layout) == 0 ||
+                              (codec->ch_layout.order == AV_CHANNEL_ORDER_UNSPEC && codec->ch_layout.nb_channels == 2);
+    if (!stereoLayout || codec->sample_fmt != AV_SAMPLE_FMT_FLT) {
+        result = swr_alloc_set_opts2(&converter, &stereo, AV_SAMPLE_FMT_FLT, codec->sample_rate, &codec->ch_layout,
+                                     codec->sample_fmt, codec->sample_rate, 0, nullptr);
+        if (result >= 0)
+            result = swr_init(converter);
+        if (result < 0) {
+            fail(result, true);
+            cleanup();
+            return;
+        }
     }
     const qint64 start = stream->start_time == AV_NOPTS_VALUE ? 0 : stream->start_time;
     if (seekMs > 0) {
@@ -205,6 +221,7 @@ void PcmDecoder::decode(qint64 seekMs) {
     {
         std::lock_guard lock(m_mutex);
         m_info.sampleRate = codec->sample_rate;
+        m_info.stereoLayout = stereoLayout;
         m_info.replayGain = m_analysis ? replaceReplayGainAnalysis(gainData, *m_analysis) : gainData;
         m_info.durationMs = stream->duration != AV_NOPTS_VALUE
                                 ? av_rescale_q(stream->duration, stream->time_base, AVRational{1, 1000})
@@ -218,6 +235,8 @@ void PcmDecoder::decode(qint64 seekMs) {
             m_info.metadata.title = tag(stream->metadata, "title");
         m_info.ready = true;
     }
+    if (m_wake)
+        m_wake();
     bool flushing = false;
     qint64 fallbackPosition = 0;
     std::vector<const uint8_t *> inputs(size_t(codec->ch_layout.nb_channels));
@@ -287,30 +306,39 @@ void PcmDecoder::decode(qint64 seekMs) {
             const int stride = av_get_bytes_per_sample(codec->sample_fmt) * (planar ? 1 : codec->ch_layout.nb_channels);
             for (size_t i = 0; i < (planar ? inputs.size() : 1); ++i)
                 inputs[i] = frame->extended_data[i] + skip * stride;
-            samples.resize(size_t(swr_get_out_samples(converter, count)) * 2);
-            uint8_t *out = reinterpret_cast<uint8_t *>(samples.data());
-            result = swr_convert(converter, &out, int(samples.size() / 2), inputs.data(), count);
-            if (result < 0) {
-                fail(result);
-                break;
+            std::span<const float> pcm;
+            if (converter) {
+                samples.resize(size_t(swr_get_out_samples(converter, count)) * 2);
+                uint8_t *out = reinterpret_cast<uint8_t *>(samples.data());
+                result = swr_convert(converter, &out, int(samples.size() / 2), inputs.data(), count);
+                if (result < 0) {
+                    fail(result);
+                    break;
+                }
+                pcm = std::span(samples).first(size_t(result) * 2);
+            } else {
+                pcm = {reinterpret_cast<const float *>(inputs[0]), size_t(count) * 2};
             }
-            samples.resize(size_t(result) * 2);
-            if (std::any_of(samples.begin(), samples.end(), [](float value) { return !std::isfinite(value); })) {
+            if (std::any_of(pcm.begin(), pcm.end(), [](float value) { return !std::isfinite(value); })) {
                 fail(AVERROR_INVALIDDATA);
                 break;
             }
             m_deadline = 0; // Backpressure is not an input timeout.
-            if (!append(samples))
+            if (!append(pcm))
                 break;
         }
         av_frame_unref(frame);
     }
     if (!m_cancelled) {
-        std::lock_guard lock(m_mutex);
-        m_info.eof = true;
-        if (m_info.error.isEmpty())
-            m_info.durationMs =
-                seekMs + av_rescale_q(m_info.decodedFrames, AVRational{1, codec->sample_rate}, AVRational{1, 1000});
+        {
+            std::lock_guard lock(m_mutex);
+            m_info.eof = true;
+            if (m_info.error.isEmpty())
+                m_info.durationMs =
+                    seekMs + av_rescale_q(m_info.decodedFrames, AVRational{1, codec->sample_rate}, AVRational{1, 1000});
+        }
+        if (m_wake)
+            m_wake();
     }
     cleanup();
 }
