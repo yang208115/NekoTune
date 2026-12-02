@@ -765,7 +765,7 @@
   "wallpaper_blur": "Blur artwork background",
   "wallpaper_lyrics": "Show lyrics",
   "wallpaper_next_line": "Show next lyric line",
-  "wallpaper_transparent": "Linux transparent overlay over the existing wallpaper",
+  "wallpaper_transparent": "Transparent overlay over the existing wallpaper",
   "wallpaper_spectrum": "Real audio spectrum",
   "wallpaper_spectrum_extension": "Live spectrum is provided by extensions. Use a compatible wallpaper theme and enable its spectrum extension.",
   "wallpaper_spectrum_unavailable": "Audio analysis and spectrum transport are not implemented for either FFmpeg or Qt. Decoration follows playback state only.",
