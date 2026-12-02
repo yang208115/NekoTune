@@ -1,7 +1,9 @@
 #include "ipc/serialization/audio_serialization.h"
 #include "audio/eq_json.h"
 #include <QJsonArray>
+#include <QSet>
 #include <cmath>
+#include <limits>
 #include <type_traits>
 namespace nekotune {
 namespace {
@@ -26,14 +28,18 @@ QString effectId(unsigned slot) {
     return QStringLiteral("effect_%1").arg(slot);
 }
 
-QJsonObject rackStatusJson(const audio::RackStatus &rack) {
+QJsonObject rackStatusJson(const audio::RackStatus &rack, const QMap<unsigned, ExtensionDspPathNode> &extensions = {}) {
     QJsonArray order;
     QJsonObject modules;
     for (const auto id : EffectIds)
         modules.insert(id, QJsonObject{{"active", false}, {"clippingRisk", false}});
     for (auto route = rack.route; route; route >>= 4) {
         const unsigned slot = unsigned(route & 15) - 1;
-        const auto id = effectId(slot);
+        const auto extension = extensions.constFind(slot);
+        const bool externalSlot = slot > 0 && slot < static_cast<unsigned>(audio::RackEffect::Compressor);
+        if (externalSlot && (extension == extensions.end() || !extension->error.isEmpty()))
+            continue;
+        const auto id = externalSlot ? extension->id : effectId(slot);
         order.append(id);
         QJsonObject status{{"active", true}, {"clippingRisk", bool(rack.clippingRiskMask & (1u << slot))}};
         if (slot == static_cast<unsigned>(audio::RackEffect::Convolution)) {
@@ -41,6 +47,13 @@ QJsonObject rackStatusJson(const audio::RackStatus &rack) {
             status.insert("latency_frames", qint64(rack.convolutionLatencyFrames));
         }
         modules.insert(id, status);
+    }
+    for (const auto &node : extensions) {
+        auto status = modules.contains(node.id) ? modules.value(node.id).toObject() :
+                      QJsonObject{{"active", false}, {"clippingRisk", false}};
+        status.insert("name", node.name);
+        status.insert("error", node.error);
+        modules.insert(node.id, status);
     }
     return {{"order", order}, {"modules", modules}, {"clippingRisk", rack.clippingRiskMask != 0},
             {"headroom", QJsonObject{{"active", rack.headroomGain < 1}, {"clippingRisk", false},
@@ -169,18 +182,20 @@ QJsonObject audioSignalPathJson(const AudioSignalPath &path) {
         reasons.append(reason);
     return {{"supported", path.supported}, {"routes", routes}, {"mixing", path.mixing},
             {"resampler_bypassed", path.resamplerBypassed}, {"dspActive", path.dspActive()},
-            {"rack", rackStatusJson(path.rack)}, {"limiter_lookahead_frames", path.limiterLookaheadFrames},
+            {"rack", rackStatusJson(path.rack, path.extensionDsp)}, {"limiter_lookahead_frames", path.limiterLookaheadFrames},
             {"output", QJsonObject{{"device", path.device}, {"driver", path.driver}, {"mode", path.outputMode},
                                    {"sample_rate", path.outputSampleRate}, {"callback_sample_rate", path.callbackSampleRate},
                                    {"volume", path.volume}}},
             {"bit_perfect_candidate", reasons.isEmpty()}, {"bit_perfect_reasons", reasons}};
 }
 
-QJsonObject audioTelemetryJson(const std::optional<audio::SignalTelemetry> &telemetry) {
+QJsonObject audioTelemetryJson(const std::optional<audio::SignalTelemetry> &telemetry,
+                               const AudioSignalPath &path) {
     if (!telemetry)
         return {{"available", false}};
     const auto &dsp = telemetry->dsp;
-    auto rack = rackStatusJson(dsp.rack);
+    const auto &activeRack = dsp.rackRevision == path.rackRevision ? dsp.rack : path.rack;
+    auto rack = rackStatusJson(activeRack, path.extensionDsp);
     auto modules = rack.value("modules").toObject();
     auto compressor = modules.value("compressor").toObject();
     compressor.insert("gainReductionDb", dsp.compressorGainReductionDb);
@@ -248,6 +263,16 @@ QJsonObject audioSettingsJson(const AudioSettings &settings) {
     json.insert("convolution", QJsonObject{{"path", convolution.path}, {"enabled", convolution.enabled},
                                           {"normalize", convolution.normalize}, {"trim_db", convolution.trimDb},
                                           {"mix", convolution.mix}});
+    if (!settings.extensionDsp.nodes.isEmpty() || !settings.extensionDsp.order.isEmpty()) {
+        QJsonObject nodes;
+        for (auto it = settings.extensionDsp.nodes.begin(); it != settings.extensionDsp.nodes.end(); ++it) {
+            QJsonObject parameters;
+            for (auto p = it->parameters.begin(); p != it->parameters.end(); ++p)
+                parameters.insert(p.key(), p.value());
+            nodes.insert(it.key(), QJsonObject{{"enabled", it->enabled}, {"parameters", parameters}});
+        }
+        json.insert("extension_dsp", QJsonObject{{"nodes", nodes}, {"order", QJsonArray::fromStringList(settings.extensionDsp.order)}});
+    }
     if (!settings.eqPresets.empty()) {
         QJsonArray presets;
         for (const auto &saved : settings.eqPresets) {
@@ -262,6 +287,35 @@ QJsonObject audioSettingsJson(const AudioSettings &settings) {
 Result<AudioSettings> parseAudioSettings(const QJsonObject &patch, AudioSettings settings) {
     if (patch.contains("effects") && !readEffects(patch.value("effects"), settings.effectsRack))
         return failure("Invalid DSP rack settings");
+    if (patch.contains("extension_dsp")) {
+        const auto ext = patch.value("extension_dsp").toObject();
+        if (!ext.value("nodes").isObject() || !ext.value("order").isArray())
+            return failure("Invalid extension DSP settings");
+        settings.extensionDsp = {};
+        QSet<QString> ids;
+        for (const auto &value : ext.value("order").toArray()) {
+            const auto id = value.toString();
+            if (id.isEmpty() || ids.contains(id))
+                return failure("Invalid extension DSP order");
+            ids.insert(id);
+            settings.extensionDsp.order.append(id);
+        }
+        const auto nodes = ext.value("nodes").toObject();
+        for (auto it = nodes.begin(); it != nodes.end(); ++it) {
+            const auto node = it->toObject();
+            if (!node.value("enabled").isBool() || !node.value("parameters").isObject())
+                return failure("Invalid extension DSP node settings");
+            auto &pref = settings.extensionDsp.nodes[it.key()];
+            pref.enabled = node.value("enabled").toBool();
+            const auto values = node.value("parameters").toObject();
+            for (auto p = values.begin(); p != values.end(); ++p) {
+                const auto value = p->toDouble(std::numeric_limits<double>::infinity());
+                if (!std::isfinite(value) || std::abs(value) > std::numeric_limits<float>::max())
+                    return failure("Invalid extension DSP parameter value");
+                pref.parameters.insert(p.key(), float(value));
+            }
+        }
+    }
     if (patch.contains("convolution")) {
         if (!patch.value("convolution").isObject())
             return failure("convolution_invalid_parameters");

@@ -1,3 +1,4 @@
+#include "domain/playback/extension_dsp_settings.h"
 #include "infrastructure/playback/ffmpeg_playback_backend.h"
 #include "infrastructure/playback/pcm_decoder.h"
 #include "infrastructure/playback/pcm_dsp.h"
@@ -225,6 +226,14 @@ class PcmOutputWorker final : public QObject {
     }
     audio::RackSettings rackSettings() const {
         auto settings = playbackRackSettings(equalizer, effectsRack);
+        settings.limiterEnabled = false;
+        if (extensionDsp.order)
+            settings.order = *extensionDsp.order;
+        for (std::size_t i = 0; i < extensionDsp.bindings.size(); ++i) {
+            const auto &binding = extensionDsp.bindings[i];
+            if (binding.enabled && binding.lane && binding.lane->available())
+                settings.enabledEffects |= 1u << (i + 1);
+        }
         settings.convolution = convolution;
         if (rate > 0 && convolution.impulse && audio::impulseFormat(*convolution.impulse).sampleRate != rate)
             settings.convolution.enabled = false;
@@ -241,6 +250,7 @@ class PcmOutputWorker final : public QObject {
     void reportPath() {
         AudioSignalPath path;
         path.supported = true;
+        path.rackRevision = rackRevision;
         path.replayGainMode = replayGain.mode;
         path.volume = volume;
         path.mixing = mixing;
@@ -252,8 +262,14 @@ class PcmOutputWorker final : public QObject {
             appendRoute(*outgoingInfo, QStringLiteral("outgoing"));
         if (audibleInfo.ready)
             appendRoute(audibleInfo, mixing ? QStringLiteral("incoming") : QStringLiteral("current"));
+        for (std::size_t i = 0; i < extensionDsp.bindings.size(); ++i) {
+            const auto &binding = extensionDsp.bindings[i];
+            if (binding.lane)
+                path.extensionDsp.insert(unsigned(i + 1), {binding.id, binding.name, dspFaultKey(binding.lane->fault())});
+        }
         if (outputOpen) {
-            path.rack = callback.stream.configuredRack();
+            path.rack = producerRack.configuredRack();
+            path.rack.limiterActive = true;
             path.limiterLookaheadFrames = int(callback.stream.dspLatency());
             path.device = QString::fromStdString(outputFormat.deviceName.empty() ? selection->name : outputFormat.deviceName);
             path.driver = QString::fromStdString(outputFormat.driver);
@@ -267,6 +283,9 @@ class PcmOutputWorker final : public QObject {
         } else {
             const auto settings = rackSettings();
             path.rack.route = settings.activeRoute().value_or(0);
+            for (std::size_t i = 0; i < extensionDsp.bindings.size(); ++i)
+                if (extensionDsp.bindings[i].clippingRisk)
+                    path.rack.clippingRiskMask |= settings.enabledEffects & (1u << (i + 1));
             if (settings.convolution.enabled && settings.convolution.impulse) {
                 path.rack.convolutionTaps = audio::impulseFormat(*settings.convolution.impulse).taps;
                 if (settings.convolution.mix > 0 && audio::impulseClippingRisk(*settings.convolution.impulse))
@@ -364,6 +383,8 @@ class PcmOutputWorker final : public QObject {
     void setPlaying(bool value) {
         playing = value;
         callback.stream.setPlaying(playing);
+        if (!playing)
+            producerReduction.store(0, std::memory_order_relaxed);
         if (!value) {
             pollClock();
             post([](auto &backend) { emit backend.stateChanged(PlayerState::Paused); });
@@ -474,8 +495,14 @@ class PcmOutputWorker final : public QObject {
         reportRate(rate);
         // Hardware buffering is counted separately by the callback clock.
         const auto fadeIn = streamGeneration || seeking || publicBaseMs > 0 ? rate / 200 : 0;
-        if (!callback.stream.prepare(rate, size_t(rate) * 60 / 1000, outputFormat.latencyFrames, ++streamGeneration,
-                                     rackSettings(), fadeIn)) {
+        producerRack.prepare(rate, audio::PullAudioStream::BlockFrames, 2);
+        rackTail = 0;
+        rackFinishing = false;
+        audio::RackSettings rear;
+        rear.limiterEnabled = true;
+        if (!producerRack.publish(rackSettings()) ||
+            !callback.stream.prepare(rate, size_t(rate) * 60 / 1000, outputFormat.latencyFrames, ++streamGeneration,
+                                     rear, fadeIn, true)) {
             closeOutput();
             return false;
         }
@@ -487,10 +514,23 @@ class PcmOutputWorker final : public QObject {
         return true;
     }
     void publishRack() {
-        if (outputOpen && !callback.stream.publish(rackSettings()))
+        if (outputOpen && !producerRack.publish(rackSettings()))
             outputError("Invalid DSP settings");
     }
+    void setExtensionDsp(const ExtensionDspProgram &program) {
+        if (!std::equal(extensionDsp.bindings.begin(), extensionDsp.bindings.end(), program.bindings.begin(),
+                        [](const auto &previous, const auto &next) { return previous.lane == next.lane; }))
+            ++rackRevision;
+        extensionDsp = program;
+        for (std::size_t i = 0; i < dspSlots.size(); ++i) {
+            const auto &binding = program.bindings[i];
+            dspSlots[i].bind(binding.enabled ? binding.lane : nullptr, binding.parameters, binding.clippingRisk);
+        }
+        publishRack();
+        reportPath();
+    }
     void closeOutput() {
+        producerReduction.store(0, std::memory_order_relaxed);
         callback.stream.setPlaying(false);
         if (outputOpen) {
             output->close();
@@ -601,17 +641,31 @@ class PcmOutputWorker final : public QObject {
                 renderer->framesRendered() - clock.mediaFrame(consumed) + renderer->bufferedFrames() <= rate / 100)
                 renderer->releasePlanWait();
             budget -= frames;
-            auto pcm = renderer->render(frames);
+            auto pcm = rackFinishing ? std::vector<float>(2 * std::min(rackTail, frames)) : renderer->render(frames);
             clock.append(renderer->takeBoundaries());
-            if (stream.write(pcm, streamGeneration) != pcm.size() / 2) {
-                outputError("Unable to queue output PCM");
-                return;
+            if (!pcm.empty()) {
+                audio::DspObservation observation;
+                observation.rackRevision = rackRevision;
+                const auto subscription = stream.telemetrySubscription();
+                const bool observed = subscription & 1;
+                producerRack.processBlock(pcm, 0, pcm.size() / 2, observed ? &observation : nullptr);
+                producerReduction.store(producerRack.gainReductionDb(), std::memory_order_relaxed);
+                if (stream.write(pcm, streamGeneration, observed ? &observation : nullptr, subscription) != pcm.size() / 2) {
+                    outputError("Unable to queue output PCM");
+                    return;
+                }
             }
-            if (renderer->finished()) {
+            if (rackFinishing) {
+                rackTail -= pcm.size() / 2;
+            } else if (renderer->finished()) {
+                rackFinishing = true;
+                rackTail = producerRack.convolutionTailFrames();
+            }
+            if (rackFinishing && !rackTail) {
                 stream.finishInput(streamGeneration);
                 break;
             }
-            if (pcm.empty())
+            if (pcm.empty() && !rackFinishing)
                 break;
         }
         if (!outputStarted && (stream.queuedFrames() || stream.inputEnded())) {
@@ -654,6 +708,15 @@ class PcmOutputWorker final : public QObject {
     EqualizerSettings equalizer;
     audio::EffectsRackSettings effectsRack;
     audio::RackConvolution convolution;
+    ExtensionDspProgram extensionDsp;
+    std::array<audio::ExtensionDspSlot, audio::MaxExtensionDspNodes> dspSlots;
+    std::array<audio::IDspModule *, audio::MaxExtensionDspNodes> dspModules{
+        &dspSlots[0], &dspSlots[1], &dspSlots[2], &dspSlots[3], &dspSlots[4], &dspSlots[5], &dspSlots[6]};
+    audio::DspChain producerRack{dspModules};
+    std::atomic<float> producerReduction{0};
+    std::size_t rackTail = 0;
+    std::uint64_t rackRevision = 1;
+    bool rackFinishing = false;
     ReplayGainSettings replayGain;
     std::shared_ptr<IAudioDecoder> loaded, nextDecoder;
     std::unique_ptr<PcmRenderer> renderer;
@@ -822,6 +885,9 @@ void FFmpegPlaybackBackend::setEffectsRack(const audio::EffectsRackSettings &set
         worker.publishRack();
     });
 }
+void FFmpegPlaybackBackend::setExtensionDspProgram(const ExtensionDspProgram &program) {
+    dispatch([program](auto &worker) { worker.setExtensionDsp(program); });
+}
 void FFmpegPlaybackBackend::setConvolution(const audio::RackConvolution &convolution) {
     dispatch([convolution](auto &worker) {
         worker.convolution = convolution;
@@ -829,7 +895,7 @@ void FFmpegPlaybackBackend::setConvolution(const audio::RackConvolution &convolu
     });
 }
 float FFmpegPlaybackBackend::gainReductionDb() const {
-    return m_worker->callback.stream.gainReductionDb();
+    return m_worker->producerReduction.load(std::memory_order_relaxed);
 }
 void FFmpegPlaybackBackend::setSignalTelemetryEnabled(bool enabled) {
     m_worker->callback.stream.setTelemetryEnabled(enabled);

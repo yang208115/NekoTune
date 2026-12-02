@@ -37,6 +37,24 @@ Rectangle {
             audioSettings = Object.assign({}, audioSettings, {effects: effects})
             dspRackEditFinished("")
         }
+        property var requestedExtension: ({})
+        function setExtensionDsp(patch) {
+            requestedExtension = patch
+            const status = audioSettings.extension_dsp_status
+            if (patch.order) {
+                audioSettings = Object.assign({}, audioSettings,
+                    {extension_dsp_status: Object.assign({}, status, {order: patch.order})})
+            } else {
+                const nodes = Object.assign({}, status.nodes)
+                const previous = nodes[patch.id]
+                nodes[patch.id] = Object.assign({}, previous, patch.hasOwnProperty("enabled") ? {enabled: patch.enabled}
+                    : {parameters: previous.parameters.map(p => patch.parameters.hasOwnProperty(p.id)
+                        ? Object.assign({}, p, {value: patch.parameters[p.id]}) : p)})
+                audioSettings = Object.assign({}, audioSettings,
+                    {extension_dsp_status: Object.assign({}, status, {nodes: nodes})})
+            }
+            dspRackEditFinished("")
+        }
         property var convolutionRequest: ({})
         property url fileRequest: ""
         property var pendingConvolution: null
@@ -391,6 +409,50 @@ Rectangle {
             verify(!toggle.checked && !toggle.enabled)
         }
 
+        function test_extensionDspControlsAndSignalPathFault() {
+            const id = "example.dsp/gain"
+            const name = "<b>Gain</b>"
+            const nodes = {}
+            nodes[id] = {name: name, enabled: false, error: "",
+                         parameters: [{id: "gain", name: "Multiplier", minimum: 0, maximum: 2, value: 1}]}
+            const order = audio.audioSettings.effects.order.concat([id])
+            audio.audioSettings = Object.assign({}, audio.audioSettings,
+                {extension_dsp_status: {order: order, nodes: nodes}})
+            waitForRendering(panel)
+            const toggle = findChild(panel, "dspToggle_" + id)
+            compare(toggle.contentItem.textFormat, Text.PlainText)
+            compare(toggle.text, name)
+            mouseClick(toggle)
+            compare(audio.requestedExtension.id, id)
+            compare(audio.requestedExtension.enabled, true)
+            mouseClick(findChild(panel, "dspUp_" + id))
+            compare(audio.requestedExtension.order[order.length - 2], id)
+            waitForRendering(panel)
+            mouseClick(findChild(panel, "dspEdit_" + id))
+            tryVerify(() => Boolean(findChild(panel, "dspNumber_gain")))
+            const gain = findChild(panel, "dspNumber_gain")
+            gain.forceActiveFocus()
+            gain.selectAll()
+            keyClick(Qt.Key_2)
+            keyClick(Qt.Key_Return)
+            compare(audio.requestedExtension.parameters.gain, 2)
+
+            showSignalPath()
+            const path = audio.audioSettings.signal_path
+            const modules = Object.assign({}, path.rack.modules)
+            modules[id] = {name: name, active: true}
+            let rack = Object.assign({}, path.rack, {modules: modules, order: path.rack.order.concat([id])})
+            audio.audioSettings = Object.assign({}, audio.audioSettings, {signal_path: Object.assign({}, path, {rack: rack})})
+            verify(findChild(panel, "audioPathRack").text.includes(name))
+            const failedModules = Object.assign({}, modules)
+            failedModules[id] = {name: name, active: false, error: "extension_dsp_non_finite"}
+            rack = Object.assign({}, path.rack, {modules: failedModules})
+            audio.audioSettings = Object.assign({}, audio.audioSettings, {signal_path: Object.assign({}, path, {rack: rack})})
+            tryVerify(() => Boolean(findChild(panel, "audioPathDspFault")))
+            const fault = findChild(panel, "audioPathDspFault")
+            compare(fault.textFormat, Text.PlainText)
+            verify(fault.text.includes(name) && fault.text.includes(panel.t("extension_dsp_non_finite")))
+        }
         function test_dspRackFailedSaveRestoresConfirmedControls() {
             const rack = findChild(panel, "audioDspRack")
             audio.rejectRack = true

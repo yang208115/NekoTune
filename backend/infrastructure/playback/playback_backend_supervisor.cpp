@@ -73,6 +73,7 @@ void PlaybackBackendSupervisor::install(std::unique_ptr<IPlaybackBackend> backen
     active->setPlaybackRate(m_rate);
     active->setEqualizer(m_equalizer);
     active->setEffectsRack(m_effectsRack);
+    active->setExtensionDspProgram(m_extensionDsp);
     active->setConvolution(m_convolution);
     active->setReplayGain(m_replayGain);
     active->setAudioOutput(m_device, m_port);

@@ -63,6 +63,7 @@ class PlaybackController final : public FeatureController {
     Q_INVOKABLE void setConvolution(const QVariantMap &settings);
     Q_INVOKABLE void chooseConvolutionFile(const QUrl &file);
     Q_INVOKABLE void setDspRack(const QVariantMap &settings);
+    Q_INVOKABLE void setExtensionDsp(const QVariantMap &settings);
     Q_INVOKABLE void setEqualizer(const QVariantMap &settings) { send("player.set_equalizer", QJsonObject::fromVariantMap(settings)); }
     Q_INVOKABLE void previewParametricEqualizer(const QVariantMap &parameters);
     Q_INVOKABLE void editParametricEqualizer(int revision, const QVariantMap &parameters);

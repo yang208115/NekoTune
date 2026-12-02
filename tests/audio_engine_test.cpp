@@ -3,6 +3,7 @@
 #include "audio_engine/dsp_chain.h"
 #include "audio_engine/convolution.h"
 #include "audio_engine/ebu_r128.h"
+#include "audio_engine/extension_dsp.h"
 #include "audio_engine/pull_audio_stream.h"
 
 #include <algorithm>
@@ -1135,6 +1136,113 @@ void pullSeekResetsLimiterAndCapture() {
           "new song clears capture, drain state and leftover PCM");
 }
 
+class TestExtensionNode final : public nekotune::sdk::IDspNode {
+  public:
+    enum class Operation { Add, Multiply, NonFinite, Throw, Slow };
+    explicit TestExtensionNode(Operation operation) : m_operation(operation) {}
+    void prepare(nekotune::sdk::DspFormat format) override {
+        check(format.sampleRate == Rate && format.channels == 2, "extension receives prepared stereo format");
+    }
+    void reset() override {}
+    void processBlock(nekotune::sdk::DspBlock block, nekotune::sdk::DspParameterSnapshot snapshot) override {
+        const float value = snapshot.values.front();
+        for (auto &sample : std::span(block.interleaved, block.frames * block.channels))
+            sample = m_operation == Operation::Multiply ? sample * value : sample + value;
+        if (m_operation == Operation::NonFinite)
+            block.interleaved[1] = std::numeric_limits<float>::infinity();
+        if (m_operation == Operation::Throw)
+            throw std::runtime_error("DSP failure");
+        if (m_operation == Operation::Slow)
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    }
+
+  private:
+    Operation m_operation;
+};
+
+void extensionNodesCanBeReorderedAndBypassed() {
+    using Op = TestExtensionNode::Operation;
+    auto gain = std::make_shared<ExtensionDspLane>(std::make_unique<TestExtensionNode>(Op::Multiply));
+    auto offset = std::make_shared<ExtensionDspLane>(std::make_unique<TestExtensionNode>(Op::Add));
+    ExtensionDspSlot first, second;
+    const std::array<IDspModule *, 2> effects{&first, &second};
+    DspChain chain(effects);
+    chain.prepare(Rate, ExtensionDspBlockFrames, 2);
+    first.bind(offset, {{.1f}, 1, 1}, false);
+    second.bind(gain, {{2.f}, 1, 1}, true);
+    RackSettings rack;
+    rack.enabledEffects = (1u << 1) | (1u << 2);
+    check(chain.publish(rack), "ready slots accept hot registration");
+    std::array<float, ExtensionDspBlockFrames * 2> pcm;
+    const auto renderSettled = [&](float expected) {
+        for (int i = 0; i < 8; ++i) {
+            pcm.fill(.2f);
+            chain.processBlock(pcm, 0, pcm.size() / 2);
+        }
+        check(std::abs(pcm.back() - expected) < 1e-6f, "custom rack processes in requested order");
+    };
+    renderSettled(.6f);
+    check(chain.configuredRack().clippingRiskMask == (1u << 2), "extension clipping risk is reported");
+    std::swap(rack.order[1], rack.order[2]);
+    check(chain.publish(rack), "hot reorder extension nodes");
+    renderSettled(.5f);
+    first.bind(offset, {{.3f}, 1, 2}, false);
+    renderSettled(.7f);
+    second.bind(nullptr, {}, false);
+    rack.enabledEffects &= ~(1u << 2);
+    check(chain.publish(rack), "hot-disable one extension node");
+    pcm.fill(.2f);
+    chain.processBlock(pcm, 0, pcm.size() / 2);
+    check(std::all_of(pcm.begin(), pcm.end(), [](float sample) { return std::abs(sample - .5f) < 1e-6f; }),
+          "removing an already bypassed slot preserves the remaining rack across the block");
+    offset->revoke();
+    renderSettled(.2f);
+}
+
+void extensionLaneFailsDryBeforeFixedLimiter() {
+    using Op = TestExtensionNode::Operation;
+    using namespace std::chrono_literals;
+    for (const auto [operation, expected] : {std::pair{Op::NonFinite, ExtensionDspFault::NonFinite},
+                                            std::pair{Op::Throw, ExtensionDspFault::Exception},
+                                            std::pair{Op::Slow, ExtensionDspFault::Timeout}}) {
+        ExtensionDspLane lane(std::make_unique<TestExtensionNode>(operation));
+        const std::array<float, 4> dry{.25f, -.25f, .5f, -.5f};
+        const auto start = std::chrono::steady_clock::now();
+        for (int i = 0; i < 5 && lane.available(); ++i) {
+            auto pcm = dry;
+            lane.process(pcm, {Rate, 2, ExtensionDspBlockFrames}, 1, {{.5f}, 1, 1});
+            check(pcm == dry, "a partial or late extension write cannot replace dry PCM");
+        }
+        check(std::chrono::steady_clock::now() - start < 125ms, "extension timeout cannot stall PCM production");
+        check(lane.fault() == expected && !lane.available(), "extension fault causes sticky bypass");
+    }
+    PullAudioStream stream;
+    RackSettings rear;
+    rear.limiterEnabled = true;
+    check(stream.prepare(Rate, 512, 0, 1, rear, 0, true), "prepare fixed limiter for producer sideband");
+    stream.setPlaying(true);
+    stream.setTelemetryEnabled(true);
+    std::array<float, 512> dry;
+    dry.fill(1.5f);
+    DspObservation source;
+    source.rack.route = 2;
+    source.rack.clippingRiskMask = 1u << 1;
+    source.compressorGainReductionDb = 4;
+    check(stream.write(dry, 1, &source, stream.telemetrySubscription()) == 256, "queue producer DSP observations alongside PCM");
+    std::array<float, 128> pcm;
+    stream.pull(pcm);
+    auto telemetry = stream.takeTelemetry();
+    check(telemetry && telemetry->dsp.rack.route == 2 && telemetry->dsp.rack.limiterActive &&
+              telemetry->dsp.compressorGainReductionDb == 4, "partial reads preserve producer rack and fixed limiter");
+    stream.pull(pcm);
+    telemetry = stream.takeTelemetry();
+    check(telemetry && telemetry->dsp.limiterGainReductionDb > 0 && telemetry->peak <= 1,
+          "fixed limiter protects output with a producer rack");
+    stream.setTelemetryEnabled(false);
+    stream.pull(pcm);
+    check(!stream.takeTelemetry(), "unsubscribed producer observations stop broadcasting");
+}
+
 void directPathRequiresRateLayoutAndNoMix() {
     check(canBypassResampler(48000, 48000, true, false), "matched stereo PCM can bypass SRC");
     check(!canBypassResampler(44100, 48000, true, false) && !canBypassResampler(48000, 48000, false, false) &&
@@ -1210,6 +1318,8 @@ int main() {
         protectionAndCompressorTelemetry();
         pullSeekResetsLimiterAndCapture();
         directPathRequiresRateLayoutAndNoMix();
+        extensionNodesCanBeReorderedAndBypassed();
+        extensionLaneFailsDryBeforeFixedLimiter();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         return 1;

@@ -218,7 +218,7 @@ Linux MPRIS 的 `Rate` 为只读实际速度，变化发送 `PropertiesChanged`�
 - `player.export_equalizer_preset` 返回 `data.text`，内容为当前模式的前级增益和滤波器。自动余量是播放器设置。
 - `player.load_equalizer_preset` 与 `player.remove_equalizer_preset` 接收已保存的 `name`。已保存的预设通过 `audio_settings.eq_presets` 返回，最多 8 套。
 
-DSP 机架通过 `player.set_dsp_rack` 保存顺序或局部模块参数，响应和事件通过 `audio_settings.effects` 返回已确认设置。旧配置载入时四个模块默认关闭。`effects_supported` 表示当前后端可运行机架，Qt 后端保留所存配置。`compressor_gain_reduction_db` 为读取状态时最近一个输出回调的正值峰值压缩量，取补偿增益和并联混合前的湿声包络。
+DSP 机架通过 `player.set_dsp_rack` 保存顺序或局部模块参数，响应和事件通过 `audio_settings.effects` 返回已确认设置。旧配置载入时四个模块默认关闭。`effects_supported` 表示当前后端可运行机架，Qt 后端保留所存配置。`compressor_gain_reduction_db` 为读取状态时最近一个送入输出队列的 PCM 块的正值峰值压缩量，取补偿增益和并联混合前的湿声包络。
 
 ```json
 {"order":["equalizer","compressor","crossfeed","stereo_field","channel_matrix"],"compressor":{"enabled":true,"threshold_db":-24,"ratio":4,"attack_ms":10,"release_ms":100,"knee_db":6,"makeup_db":2,"mix":0.8}}
@@ -242,6 +242,14 @@ DSP 机架通过 `player.set_dsp_rack` 保存顺序或局部模块参数，响�
 ```
 
 `source` 为 `off`、`tag`、`analysis`、`missing` 或 `unavailable`。`gain_db` 为选定模式、预增益及峰值余量合成后的 ReplayGain 目标增益，不含 EQ／动态限幅。缺少对应数据时不套用预增益、不回退另一模式，返回 `missing` / `0`；Qt 返回 `unavailable` / `0`。分析 `completed` 为完成或已有数据跳过的文件数，`error` 为最近错误，取消及部分失败时可能小于 `total`。分析分组、−18 LUFS 目标、静音与缓存失效规则见 [音频引擎](audio-engine.md)。
+
+### 扩展 DSP
+
+`audio_settings.extension_dsp_status` 包含 `order`（内置和已注册节点的完整排列）及 `nodes`（按 `扩展ID/节点ID` 索引）。节点提供纯文本 `name`、`enabled`、`requested_enabled`、`error` 和参数列表。发生故障时 `enabled` 为 false，可清除保存的开关 `requested_enabled`。每个参数包含 `id`、`name`、`minimum`、`maximum` 和已确认的 `value`。
+
+`player.set_extension_dsp` 接收 `{"id":"example.dsp/gain","enabled":true,"parameters":{"gain":1.5}}` 的部分更新，或只传 `order` 以排序整个机架。顺序含每个可用节点一次。提交成功后返回 `audio_settings`，设置按稳定 ID 保存。Qt 后端保留设置，安全模式不启用扩展。此方法仅向宿主客户端开放。
+
+信号路径 `rack.modules` 和扩展状态 `extensions.list` 的 `dsp_nodes` 显示故障原因，包括 `extension_dsp_exception`、`extension_dsp_non_finite` 和 `extension_dsp_timeout`。故障节点退出活动机架，重新启用扩展后创建新的节点实例。
 
 ### IR 卷积
 

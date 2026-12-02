@@ -3,6 +3,7 @@
 #include "audio_engine/convolution.h"
 #include <QThreadPool>
 #include <QTimer>
+#include <QVariantMap>
 namespace nekotune {
 class AudioSettingsService final : public QObject {
     Q_OBJECT
@@ -26,6 +27,10 @@ class AudioSettingsService final : public QObject {
     bool resamplerBypassed() const { return m_backend.resamplerBypassed(); }
     int sampleRate() const { return m_backend.outputSampleRate(); }
     Result<void> update(AudioSettings settings);
+    void setExtensionDspCatalogue(QList<ExtensionDspDefinition> nodes);
+    QVariantMap extensionDspStatus() const;
+    Result<void> updateExtensionDsp(const QString &id, std::optional<bool> enabled, const QMap<QString, double> &values);
+    Result<void> reorderExtensionDsp(const QStringList &order);
     Result<void> previewEqualizer(const EqualizerSettings &equalizer);
     struct EqImportResult {
         QString name;
@@ -60,6 +65,10 @@ class AudioSettingsService final : public QObject {
     QTimer m_eqPreviewTimer;
     std::optional<EqualizerSettings> m_eqPreview;
     void clearEqPreview();
+    QStringList effectiveDspOrder() const;
+    void publishExtensionDsp();
+    QList<ExtensionDspDefinition> m_dspCatalogue;
+    quint64 m_parameterRevision = 0;
     AnalysisStarter m_startAnalysis;
     std::function<void()> m_cancelAnalysis;
     LoudnessAnalysisStatus m_analysis;

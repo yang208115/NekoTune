@@ -78,7 +78,8 @@ QVariantMap PluginManager::publicEntry(const QString &id) const {
             {"generation", run ? run->generation : 0},
             {"nativeModules", entry.manifest.nativeModules},
             {"type", entry.manifest.type},
-            {"hasCode", entry.manifest.needsTrust()}};
+            {"hasCode", entry.manifest.needsTrust()},
+            {"dsp_nodes", m_dsp.status(id)}};
 }
 QVariantMap PluginManager::snapshot() const {
     QVariantList extensions, commands, shuffle;

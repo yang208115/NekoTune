@@ -12,7 +12,7 @@ SDK 只包含头文件、CMake 工具、模板和构建信息，不包含 Qt 或
 纯 QML 扩展直接复制 `templates/qml/`，无需安装原生工具链。
 模板中的 `.github/` 和 `.gitignore` 也必须复制，另按自己的代码和资源选择许可证。
 
-## SDK 3 接口（3.0.0）
+## SDK 3 接口（3.1.0）
 
 原生插件实现 `sdk::IExtensionPlugin`，在 `activate(sdk::ExtensionContext &, sdk::Done)` 中注册能力。
 插件 IID 为 `org.nekotune.IExtensionPlugin/3`，带原生库的清单必须使用 `apiVersion: 3`。
@@ -42,6 +42,14 @@ SDK 2.x 插件需要迁移接口并重新构建；纯界面和主题清单继续
 选曲在后端线程同步执行，必须快速返回，不可等待网络、宿主回调或自行消费随机状态。
 使用请求中的种子和上次已提交的状态计算结果，把下一份 JSON 兼容状态随结果返回。
 状态只在队列选择保存成功后提交，仅在本次会话保留；试算、预加载和保存失败均不推进状态。
+
+## 自定义 DSP 节点
+
+用 `#include <nekotune/sdk/dsp_registration.h>` 在 `activate()` 中查询 `sdk::dsp(context)`。这个可选 SDK 3 接口保留原有接口布局，较早的宿主会返回空指针。受信任的原生扩展可调用 `facet->add(provider)` 并保存返回的注册句柄。宿主复制描述符，接管 `IDspProvider::create()` 返回的节点。注册时只在后端线程使用 provider。节点默认关闭，用户在 FFmpeg 机架里开启、排序和调整参数。见[增益示例](../examples/extensions/dsp/plugin.cpp)。
+
+`dsp_provider.h` 可独立使用 C++20 编译。宿主在节点专用线程串行调用 `prepare`、`reset`、`processBlock`，最多传入 512 帧双声道交错浮点 PCM。参数按描述符顺序在块边界提供只读快照。采样率或上限变化会重新准备节点。处理应在每次调用内完成，且不引入算法延迟。块和参数仅在该次调用期间有效。
+
+节点必须独立拥有其状态。停用、撤销或超时后，正在运行的代码可能稍后才返回。节点及其析构不能访问插件对象、宿主接口或已撤销的资源。超时块保留节点输入。连续三个未按时完成的块、抛出异常或输出 NaN/Inf 会隔离该实例。信号路径与扩展日志记录错误。在进程内，致命原生崩溃由宿主现有崩溃归因机制处理。
 
 ## SDK 维护者：独立安装
 

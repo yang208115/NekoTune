@@ -23,6 +23,7 @@ ColumnLayout {
     readonly property var headroom: rack.headroom || ({})
     readonly property var limiter: rack.limiter || ({})
     readonly property var modules: rack.modules || ({})
+    readonly property var configuredModules: path.rack?.modules || ({})
     spacing: Theme.spaceSm
 
     function syncSubscription() {
@@ -61,7 +62,7 @@ ColumnLayout {
     }
     function effectText(effect: string): string {
         const status = modules[effect] || ({})
-        let name = t("audio_dsp_" + effect)
+        let name = status.name ?? configuredModules[effect]?.name ?? t("audio_dsp_" + effect)
         if (effect === "convolution" && status.taps > 0)
             name += " · " + t("audio_convolution_path").arg(status.taps).arg(status.latency_frames)
         return status.clippingRisk ? name + " (" + t("audio_path_risk") + ")" : name
@@ -109,6 +110,14 @@ ColumnLayout {
         visible: root.path.supported === true
         text: root.t("audio_path_rack").arg((root.rack.order || []).length
               ? root.rack.order.map(effect => root.effectText(effect)).join(" → ") : root.t("audio_path_rack_bypassed"))
+    }
+    Repeater {
+        model: Object.values(root.configuredModules).filter(status => status.error)
+        delegate: PathLabel {
+            required property var modelData
+            objectName: "audioPathDspFault"
+            text: modelData.name + " · " + root.t(modelData.error)
+        }
     }
     PathLabel {
         objectName: "audioPathProtection"

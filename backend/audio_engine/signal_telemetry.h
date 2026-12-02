@@ -18,6 +18,8 @@ struct RackStatus {
 
 struct DspObservation {
     RackStatus rack;
+    // Associates numeric extension slots with the host's matching catalogue.
+    std::uint64_t rackRevision = 0;
     float compressorGainReductionDb = 0;
     float limiterGainReductionDb = 0;
     bool headroomEngaged = false;

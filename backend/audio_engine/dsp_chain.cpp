@@ -426,12 +426,34 @@ struct DspChain::Impl {
         return true;
     }
 
+    std::uint64_t activeRoute() const noexcept {
+        std::uint64_t filtered = 0;
+        unsigned shift = 0;
+        for (auto active = route; active; active >>= 4) {
+            const auto id = slot(active);
+            if (id > 0 && id < static_cast<unsigned>(RackEffect::Compressor) &&
+                !modules[id]->isActive() && !modules[id]->latencyFrames())
+                continue;
+            filtered |= std::uint64_t(id + 1) << shift;
+            shift += 4;
+        }
+        return filtered;
+    }
+
     void readSettings() noexcept {
         Snapshot next;
         if (mailbox.read(lastRead, next)) {
             if (target.meter && !next.meter) {
                 peak.store(0, std::memory_order_relaxed);
                 rms.store(0, std::memory_order_relaxed);
+            }
+            if (started && !fadeOutStart && resetEpoch == next.resetEpoch &&
+                route != next.route && activeRoute() == next.route) {
+                // Revoked/failed zero-latency nodes already pass their input
+                // through. Removing only those slots must not disturb other DSP.
+                route = next.route;
+                if (!route)
+                    rackMix = 0;
             }
             if (started && !fadeOutStart && route == next.route && resetEpoch == next.resetEpoch) {
                 configureEffects(next.effects, fadeFrames);
@@ -555,8 +577,8 @@ struct DspChain::Impl {
     }
 
     RackStatus activeRack() const noexcept {
-        RackStatus status{route, 0, float(headroom), limiterRunning};
-        for (auto active = route; active; active >>= 4) {
+        RackStatus status{activeRoute(), 0, float(headroom), limiterRunning};
+        for (auto active = status.route; active; active >>= 4) {
             const auto id = slot(active);
             if (modules[id]->hasClippingRisk())
                 status.clippingRiskMask |= 1u << id;
@@ -597,7 +619,7 @@ void DspChain::prepare(int sampleRate, std::size_t maxBlockSize, std::size_t cha
             continue;
         d->registered |= 1u << i;
         d->modules[i]->prepare(sampleRate, maxBlockSize, channels);
-        if (d->modules[i]->isActive())
+        if (d->modules[i]->isAvailable())
             d->available |= 1u << i;
     }
     d->limiter.prepare(sampleRate, maxBlockSize, channels);
@@ -701,8 +723,12 @@ bool DspChain::publish(const RackSettings &settings) noexcept {
     if (stereoFieldClippingRisk(next.effects))
         risk |= effectBit(RackEffect::StereoField);
     std::uint32_t activeMask = 0;
-    for (auto active = next.route; active; active >>= 4)
-        activeMask |= 1u << Impl::slot(active);
+    for (auto active = next.route; active; active >>= 4) {
+        const auto id = Impl::slot(active);
+        activeMask |= 1u << id;
+        if (id > 0 && id < static_cast<unsigned>(RackEffect::Compressor) && d->modules[id]->hasClippingRisk())
+            risk |= 1u << id;
+    }
     const auto impulse = convolutionReady ? settings.convolution.impulse : nullptr;
     if (impulse && settings.convolution.mix > 0 && impulseClippingRisk(*impulse))
         risk |= ConvolutionEffect;

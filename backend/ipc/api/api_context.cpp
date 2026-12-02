@@ -14,6 +14,7 @@ QJsonObject ApiContext::audioSettingsStatus() const {
     settings.insert("effects_supported", capabilities.effectsRack);
     settings.insert("convolution_status", convolutionStatusJson(audioSettings->convolutionStatus()));
     settings.insert("compressor_gain_reduction_db", audioSettings->gainReductionDb());
+    settings.insert("extension_dsp_status", QJsonObject::fromVariantMap(audioSettings->extensionDspStatus()));
     settings.insert("replay_gain_supported", capabilities.replayGain);
     const auto gain = audioSettings->replayGainStatus();
     settings.insert("replay_gain_status", QJsonObject{{"gain_db", gain.gainDb}, {"source", gain.source},

@@ -38,6 +38,7 @@ target_link_libraries(nekotune_providers PUBLIC nekotune_domain nekotune_paths Q
 add_library(nekotune_infrastructure STATIC
     infrastructure/appearance/appearance_service.cpp
     infrastructure/extensions/capabilities/audio_proxy.cpp
+    infrastructure/extensions/capabilities/dsp_registry.cpp
     infrastructure/extensions/capabilities/contribution_registry.cpp
     infrastructure/extensions/capabilities/extension_lyrics_provider.cpp
     infrastructure/extensions/capabilities/music_sources.cpp
@@ -125,6 +126,7 @@ add_library(nekotune_application STATIC
     application/playback/shuffle_strategy_service.cpp
     application/playback/audio_output_service.cpp
     application/playback/audio_settings_service.cpp
+    application/playback/audio_settings_extension_dsp.cpp
     application/playback/audio_settings_convolution.cpp
     application/playback/player_engine.cpp
     application/playback/queue_service.cpp

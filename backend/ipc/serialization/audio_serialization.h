@@ -4,7 +4,8 @@
 #include <QJsonObject>
 namespace nekotune {
 QJsonObject audioSignalPathJson(const AudioSignalPath &path);
-QJsonObject audioTelemetryJson(const std::optional<audio::SignalTelemetry> &telemetry);
+QJsonObject audioTelemetryJson(const std::optional<audio::SignalTelemetry> &telemetry,
+                               const AudioSignalPath &path = {});
 QJsonObject convolutionStatusJson(const ConvolutionStatus &status);
 Result<ConvolutionSettings> parseConvolutionSettings(const QJsonObject &patch, ConvolutionSettings settings);
 QJsonObject audioSettingsJson(const AudioSettings &settings);

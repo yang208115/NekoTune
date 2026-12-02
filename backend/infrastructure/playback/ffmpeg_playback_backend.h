@@ -49,6 +49,7 @@ class FFmpegPlaybackBackend final : public IPlaybackBackend {
     void finishAfterCurrent() override;
     void setEqualizer(const EqualizerSettings &settings) override;
     void setEffectsRack(const audio::EffectsRackSettings &settings) override;
+    void setExtensionDspProgram(const ExtensionDspProgram &program) override;
     void setConvolution(const audio::RackConvolution &convolution) override;
     float gainReductionDb() const override;
     AudioSignalPath signalPath() const override { return m_signalPath; }

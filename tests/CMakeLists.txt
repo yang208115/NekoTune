@@ -18,6 +18,11 @@ nekotune_add_extension(nekotune_test_shuffle_extension
     MANIFEST native_extensions/shuffle/extension.json
     SOURCES native_extensions/shuffle/plugin.cpp
     OUTPUT_DIRECTORY "${NEKOTUNE_TEST_EXTENSIONS_DIR}/test.shuffle")
+nekotune_add_extension(nekotune_test_dsp_extension
+    MANIFEST native_extensions/dsp/extension.json
+    SOURCES native_extensions/dsp/plugin.cpp
+    OUTPUT_DIRECTORY "${NEKOTUNE_TEST_EXTENSIONS_DIR}/test.dsp")
+target_link_libraries(nekotune_test_dsp_extension PRIVATE Threads::Threads)
 nekotune_add_extension(nekotune_test_faulty_extension
     MANIFEST native_extensions/faulty/extension.json
     SOURCES native_extensions/faulty/plugin.cpp
@@ -33,6 +38,7 @@ nekotune_add_extension(nekotune_test_dedicated_source
     OUTPUT_DIRECTORY "${NEKOTUNE_TEST_EXTENSIONS_DIR}/test.dedicated-source")
 add_custom_target(nekotune_test_extension_fixtures DEPENDS
     nekotune_test_shuffle_extension nekotune_example_shuffle nekotune_test_legacy_extension
+    nekotune_test_dsp_extension nekotune_example_dsp
     nekotune_test_faulty_extension nekotune_test_slow_extension nekotune_test_dedicated_source
     nekotune_example_lyrics nekotune_example_automation nekotune_example_custom_ui nekotune_example_test_source
     nekotune_example_custom_ui_package)

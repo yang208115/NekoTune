@@ -88,6 +88,23 @@ double rms(std::span<const float> samples) {
         energy += double(sample) * sample;
     return std::sqrt(energy / std::max<size_t>(1, samples.size()));
 }
+class PipelineDspNode final : public sdk::IDspNode {
+  public:
+    explicit PipelineDspNode(bool invalid = false) : m_invalid(invalid) {}
+    void prepare(sdk::DspFormat) override {}
+    void reset() override {}
+    void processBlock(sdk::DspBlock block, sdk::DspParameterSnapshot snapshot) override {
+        const std::span pcm(block.interleaved, std::size_t(block.frames) * block.channels);
+        for (auto &sample : pcm)
+            sample *= snapshot.values.front();
+        if (m_invalid)
+            pcm.back() = std::numeric_limits<float>::quiet_NaN();
+    }
+
+  private:
+    bool m_invalid;
+};
+
 class CallbackTestOutput final : public audio::IAudioOutputDevice {
   public:
     explicit CallbackTestOutput(int negotiatedRate = 0) : m_negotiatedRate(negotiatedRate) {}
@@ -152,11 +169,13 @@ class TransitionAudio : public TestAudioBackend {
     bool preloading = false;
     EqualizerSettings currentEq;
     audio::EffectsRackSettings currentRack;
+    ExtensionDspProgram extensionProgram;
     TransitionAudio() { rateSupported = false; }
     QString backendName() const override { return name; }
-    BackendCapabilities backendCapabilities() const override { return {true, true, true}; }
+    BackendCapabilities backendCapabilities() const override { return {true, true, true, false, true}; }
     void setEqualizer(const EqualizerSettings &settings) override { currentEq = settings; }
     void setEffectsRack(const audio::EffectsRackSettings &settings) override { currentRack = settings; }
+    void setExtensionDspProgram(const ExtensionDspProgram &program) override { extensionProgram = program; }
     int outputSampleRate() const override { return 48000; }
     void setSource(const QUrl &value) override {
         url = value;
@@ -255,6 +274,48 @@ class AudioPipelineTest : public QObject {
         QVERIFY(!path.value("bit_perfect_candidate").toBool());
         QVERIFY(path.value("bit_perfect_reasons").toArray().contains("sample_rate_mismatch"));
         QCOMPARE(backend.signalPath().routes.front().decoded.sampleRate, 44100);
+    }
+
+    void nativePlaybackBypassesFaultyExtensionAndKeepsLimiter() {
+        constexpr int rate = 48000;
+        using audio::ExtensionDspLane;
+        QTemporaryDir dir;
+        const auto source = dir.filePath("dsp.wav");
+        QVERIFY(wav(source, rate, std::vector<float>(4 * rate * 2, .3f)));
+        auto device = std::make_unique<CallbackTestOutput>();
+        auto *output = device.get();
+        FFmpegPlaybackBackend backend(std::move(device), audio::OutputDeviceConfig{{}, "DSP test", rate, true, true});
+        ExtensionDspProgram program;
+        const auto good = std::make_shared<ExtensionDspLane>(std::make_unique<PipelineDspNode>());
+        const auto bad = std::make_shared<ExtensionDspLane>(std::make_unique<PipelineDspNode>(true));
+        program.bindings[0] = {"test.dsp/gain", "Gain", good, {{4}, 1, 1}, true, true};
+        program.bindings[1] = {"test.dsp/bad", "Bad", bad, {{.1f}, 1, 1}, true, true};
+        backend.setExtensionDspProgram(program);
+        backend.setSignalTelemetryEnabled(true);
+        backend.setVolume(1);
+        backend.setSource(QUrl::fromLocalFile(source));
+        backend.play();
+        QTRY_VERIFY(output->generation() > 0);
+        QCOMPARE(bad->fault(), audio::ExtensionDspFault::NonFinite);
+        // The registry's fault update republishes the route without the failed slot.
+        backend.setExtensionDspProgram(program);
+        QTRY_COMPARE(backend.signalPath().extensionDsp.value(2).error, QString("extension_dsp_non_finite"));
+        const auto path = audioSignalPathJson(backend.signalPath());
+        const auto rack = path.value("rack").toObject();
+        QCOMPARE(rack.value("order").toArray(), QJsonArray{"test.dsp/gain"});
+        const auto modules = rack.value("modules").toObject();
+        QVERIFY(modules.value("test.dsp/gain").toObject().value("clippingRisk").toBool());
+        QVERIFY(!modules.value("test.dsp/bad").toObject().value("active").toBool());
+        std::array<float, 512 * 2> block;
+        QVERIFY(output->pull(block));
+        auto sample = backend.takeSignalTelemetry();
+        QVERIFY(sample && sample->peak > .8f && sample->peak <= 1 && sample->dsp.limiterGainReductionDb > 0);
+        QVERIFY(std::all_of(block.begin(), block.end(), [](float v) { return std::isfinite(v); }));
+        program.bindings[0].enabled = false;
+        backend.setExtensionDspProgram(program);
+        QTRY_VERIFY(!backend.signalPath().dspActive());
+        backend.setSignalTelemetryEnabled(false);
+        QVERIFY(!backend.takeSignalTelemetry());
     }
 
     void nativeSignalPathReportsBothReplayGainRoutesDuringCrossfade() {
@@ -1198,6 +1259,49 @@ class AudioPipelineTest : public QObject {
         QVERIFY(partial.value().effectsRack.effects.channelMatrix == persisted.effectsRack.effects.channelMatrix);
         QVERIFY(partial.value().effectsRack.order == persisted.effectsRack.order);
     }
+    void extensionDspPreferencesPersistAndFollowCatalogue() {
+        QTemporaryDir directory;
+        StoreFixture store(directory.filePath("extension-dsp.db"));
+        QueueService queue(store.queueRepo, store.songRepo, store.db);
+        TransitionAudio playback;
+        PlayerEngine player(playback, queue);
+        bool saving = true;
+        AudioSettings persisted;
+        AudioSettingsService service(playback, player, {}, [&](const AudioSettings &settings) {
+            if (saving)
+                persisted = settings;
+            return saving;
+        });
+        const auto lane = std::make_shared<audio::ExtensionDspLane>(std::make_unique<PipelineDspNode>());
+        const QString id = "test.dsp/gain";
+        const ExtensionDspDefinition node{id, "Gain", 4, {{"gain", "Gain", 0, 2, 1}}, true, lane};
+        service.setExtensionDspCatalogue({node});
+        auto &binding = playback.extensionProgram.bindings[3];
+        QVERIFY(!binding.enabled);
+        QVERIFY(!service.updateExtensionDsp(id, true, {{"gain", 999}}));
+        saving = false;
+        QVERIFY(!service.updateExtensionDsp(id, true, {{"gain", 1.5}}));
+        QVERIFY(!binding.enabled && binding.parameters.values.front() == 1.f);
+        saving = true;
+        QVERIFY(service.updateExtensionDsp(id, true, {{"gain", 1.5}}));
+        QVERIFY(binding.enabled && binding.parameters.values.front() == 1.5f);
+        auto order = service.extensionDspStatus().value("order").toStringList();
+        QCOMPARE(order.takeLast(), id);
+        order.insert(1, id);
+        QVERIFY(service.reorderExtensionDsp(order));
+        QVERIFY(playback.extensionProgram.order && (*playback.extensionProgram.order)[1] == 4);
+        const auto restored = parseAudioSettings(audioSettingsJson(persisted));
+        QVERIFY(restored && restored.value() == persisted);
+        service.setExtensionDspCatalogue({});
+        QVERIFY(!binding.lane && !playback.extensionProgram.order);
+        auto newSlot = node;
+        newSlot.slot = 7;
+        service.setExtensionDspCatalogue({newSlot});
+        const auto &reinstalled = playback.extensionProgram.bindings[6];
+        QVERIFY(reinstalled.enabled && reinstalled.parameters.values.front() == 1.5f);
+        QVERIFY(playback.extensionProgram.order && (*playback.extensionProgram.order)[1] == 7);
+    }
+
     void convolutionSettingsApplyAsynchronouslyAndKeepPreviousIrOnFailure() {
         constexpr int rate = 44100;
         QTemporaryDir dir;

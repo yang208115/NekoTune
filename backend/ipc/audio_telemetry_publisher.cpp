@@ -61,7 +61,8 @@ void AudioTelemetryPublisher::publish() {
     if (!sample && !m_hadSample)
         return;
     m_hadSample = sample.has_value();
-    const QJsonObject event{{"event", "player.audio_telemetry"}, {"audio_telemetry", audioTelemetryJson(sample)}};
+    const QJsonObject event{{"event", "player.audio_telemetry"},
+                            {"audio_telemetry", audioTelemetryJson(sample, m_backend.signalPath())}};
     for (auto *peer : m_subscribers.keys()) {
         auto send = m_subscribers.value(peer).send;
         if (send)

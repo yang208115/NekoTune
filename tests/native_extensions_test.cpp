@@ -892,6 +892,112 @@ class NativeExtensionsTest final : public QObject {
         QVERIFY(!QFileInfo::exists(marker));
     }
 
+    void nativeDspRegistrationAndFaultIsolation() {
+        using namespace audio;
+        auto manager = startManager();
+        install(*manager, examples + "/example.dsp");
+        install(*manager, QStringLiteral(NEKOTUNE_TEST_EXTENSIONS "/test.dsp"));
+        QVERIFY(!call(*manager, "extensions.enable", {{"id", "test.dsp"}}));
+        QVERIFY(manager->dsp().nodes().isEmpty());
+        enable(*manager, "example.dsp");
+        enable(*manager, "test.dsp");
+        const auto nodes = manager->dsp().nodes();
+        QCOMPARE(nodes.size(), 5);
+        const auto findNode = [&](const QString &id) {
+            return std::find_if(nodes.begin(), nodes.end(), [&](const auto &node) { return node.id == id; });
+        };
+        const auto gain = findNode("example.dsp/gain");
+        const auto offset = findNode("test.dsp/offset");
+        QVERIFY(gain != nodes.end() && offset != nodes.end());
+        QCOMPARE(gain->parameters.first().initial, 1.f);
+        ExtensionDspSlot first, second;
+        const std::array<IDspModule *, 2> modules{&first, &second};
+        DspChain chain(modules);
+        chain.prepare(48000, ExtensionDspBlockFrames, 2);
+        first.bind(gain->lane, {{2.f}, 1, 1}, gain->clippingRisk);
+        second.bind(offset->lane, {{.25f}, 1, 1}, offset->clippingRisk);
+        RackSettings settings;
+        settings.enabledEffects = 6;
+        QVERIFY(chain.publish(settings));
+        const auto render = [&] {
+            std::array<float, ExtensionDspBlockFrames * 2> pcm;
+            for (int i = 0; i < 8; ++i) {
+                pcm.fill(.25f);
+                chain.processBlock(pcm, 0, pcm.size() / 2);
+            }
+            return pcm.back();
+        };
+        QCOMPARE(render(), .75f); // Gain -> Offset.
+        std::swap(settings.order[1], settings.order[2]);
+        QVERIFY(chain.publish(settings));
+        QCOMPARE(render(), 1.f); // Offset -> Gain.
+        second.bind(offset->lane, {{.125f}, 1, 2}, offset->clippingRisk);
+        QCOMPARE(render(), .75f);
+        QVERIFY(call(*manager, "extensions.disable", {{"id", "example.dsp"}}));
+        QVERIFY(!gain->lane->available());
+        QCOMPARE(render(), .375f); // Revocation bypasses even references held by a running rack.
+
+        const auto exercise = [&](const char *id, ExtensionDspFault expected) {
+            const auto node = findNode(QString::fromLatin1(id));
+            QVERIFY(node != nodes.end());
+            QElapsedTimer timer;
+            timer.start();
+            for (int i = 0; i < 5 && node->lane->available(); ++i) {
+                std::array<float, 512> block;
+                block.fill(.5f);
+                node->lane->process(block, {48000, 2, ExtensionDspBlockFrames}, 1, {{.25f}, 1, 1});
+                QVERIFY(std::all_of(block.begin(), block.end(), [](float sample) { return sample == .5f; }));
+            }
+            QVERIFY(timer.elapsed() < 150);
+            QCOMPARE(node->lane->fault(), expected);
+        };
+        exercise("test.dsp/nan", ExtensionDspFault::NonFinite);
+        exercise("test.dsp/exception", ExtensionDspFault::Exception);
+        exercise("test.dsp/slow", ExtensionDspFault::Timeout);
+        QCOMPARE(render(), .375f); // The healthy node remains usable after all three faults.
+        const auto faultKeys = [&] {
+            QStringList keys;
+            for (const auto &value : entry(*manager, "test.dsp").value("dsp_nodes").toList())
+                if (!value.toMap().value("available").toBool())
+                    keys.append(value.toMap().value("error").toString());
+            return keys;
+        }();
+        QVERIFY(faultKeys.contains("extension_dsp_non_finite"));
+        QVERIFY(faultKeys.contains("extension_dsp_exception"));
+        QVERIFY(faultKeys.contains("extension_dsp_timeout"));
+        const auto loggedTimeout = [&] {
+            const auto logs = call(*manager, "extensions.logs", {{"id", "test.dsp"}});
+            if (!logs)
+                return false;
+            const auto rows = logs.value().value("logs").toList();
+            return std::any_of(rows.begin(), rows.end(), [](const auto &row) {
+                return row.toMap().value("message").toString().contains("test.dsp/slow: extension_dsp_timeout");
+            });
+        };
+        QTRY_VERIFY(loggedTimeout());
+    }
+
+    void safeModeSkipsDspAndRecoversOnRestart() {
+        {
+            auto manager = startManager();
+            install(*manager, examples + "/example.dsp");
+            enable(*manager, "example.dsp");
+            QCOMPARE(manager->dsp().nodes().size(), 1);
+        }
+        qputenv("NEKOTUNE_SAFE_MODE", "1");
+        {
+            auto manager = startManager();
+            QVERIFY(manager->dsp().nodes().isEmpty());
+            QVERIFY(entry(*manager, "example.dsp").value("dsp_nodes").toList().isEmpty());
+            QVERIFY(!call(*manager, "extensions.enable", {{"id", "example.dsp"}, {"trusted", true}}));
+        }
+        qunsetenv("NEKOTUNE_SAFE_MODE");
+        auto manager = startManager();
+        QCOMPARE(entry(*manager, "example.dsp").value("state").toString(), "running");
+        QCOMPARE(manager->dsp().nodes().size(), 1);
+        QVERIFY(manager->dsp().nodes().front().lane->available());
+    }
+
     void safeModeSkipsExtensionCode() {
         {
             auto manager = startManager();

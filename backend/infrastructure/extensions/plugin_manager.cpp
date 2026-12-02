@@ -35,7 +35,12 @@ void sequence(QStringList items, std::function<void(const QString &, Done)> step
 }
 } // namespace
 
-PluginManager::PluginManager(QObject *parent) : IExtensionBackend(parent), m_registry(m_packages.registryPath()) {}
+PluginManager::PluginManager(QObject *parent) : IExtensionBackend(parent), m_registry(m_packages.registryPath()) {
+    connect(&m_dsp, &DspRegistry::changed, this, &PluginManager::notifyChanged);
+    connect(&m_dsp, &DspRegistry::diagnostic, this, [this](const QString &extension, const QString &message) {
+        recordLog(extension, "error", message);
+    });
+}
 PluginManager::~PluginManager() { shutdown(); }
 
 bool PluginManager::running(const QString &id) const {
@@ -482,6 +487,7 @@ void PluginManager::activated(const std::shared_ptr<Run> &run, Result<void> resu
     const auto waiters = std::exchange(run->waiters, {});
     if (result) {
         run->state = ExtensionState::Running;
+        m_dsp.activate(run->id);
         emit m_shuffle.catalogueChanged();
         if (m_entries.value(run->id).development)
             watchDevelopment(run);
@@ -509,6 +515,7 @@ void PluginManager::stop(const QString &id) {
     run->startTimer.reset();
     run->watcher.reset();
     run->pcm.clear();
+    m_dsp.removeExtension(id);
     if (run->plugin)
         guarded(id, [&] { run->plugin->deactivate(); });
     // Every remaining function object or provider pointer belongs to the plugin; drop them before

@@ -35,6 +35,22 @@ AudioSettingsService::AudioSettingsService(IPlaybackBackend &backend, PlayerEngi
 }
 Result<void> AudioSettingsService::update(AudioSettings settings) {
     initializeParametric(settings.equalizer, sampleRate());
+    if (!m_settings.extensionDsp.order.isEmpty() && settings.extensionDsp.order == m_settings.extensionDsp.order &&
+        settings.effectsRack.order != m_settings.effectsRack.order && audio::validEffectOrder(settings.effectsRack.order)) {
+        // A legacy rack update changes only the relative order of built-ins.
+        // Keep positions belonging to plugins that are temporarily absent.
+        for (const auto &id : effectiveDspOrder())
+            if (!settings.extensionDsp.order.contains(id))
+                settings.extensionDsp.order.append(id);
+        auto builtin = settings.effectsRack.order.begin();
+        for (auto &id : settings.extensionDsp.order) {
+            if (std::find(BuiltinDspIds.begin(), BuiltinDspIds.end(), id) == BuiltinDspIds.end())
+                continue;
+            const auto effect = std::find(audio::BuiltinEffectOrder.begin(), audio::BuiltinEffectOrder.end(), *builtin++);
+            if (effect != audio::BuiltinEffectOrder.end())
+                id = BuiltinDspIds[std::size_t(effect - audio::BuiltinEffectOrder.begin())];
+        }
+    }
     auto valid = validateAudioSettings(settings);
     if (!valid)
         return valid;
@@ -50,6 +66,7 @@ Result<void> AudioSettingsService::update(AudioSettings settings) {
     }
     const bool equalizerChanged = m_eqPreview || settings.equalizer != m_settings.equalizer;
     const bool rackChanged = settings.effectsRack != m_settings.effectsRack;
+    const bool dspChanged = settings.extensionDsp != m_settings.extensionDsp;
     m_eqPreview.reset();
     m_eqPreviewTimer.stop();
     m_settings = std::move(settings);
@@ -58,6 +75,8 @@ Result<void> AudioSettingsService::update(AudioSettings settings) {
         m_backend.setEqualizer(m_settings.equalizer);
     if (rackChanged)
         m_backend.setEffectsRack(m_settings.effectsRack);
+    if (dspChanged || (rackChanged && !m_dspCatalogue.isEmpty()))
+        publishExtensionDsp();
     m_backend.setReplayGain(m_settings.replayGain);
     emit changed();
     return {};

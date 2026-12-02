@@ -2,7 +2,7 @@
 
 复制本目录的**全部内容（包括 `.github/`）**到自己的插件仓库。
 
-模板通过 `find_package(NekoTuneSDK 3 REQUIRED)` 使用 SDK 3.0.0：`activate()` 接收 `sdk::ExtensionContext`，通过 `context.services().add()` 等
+模板通过 `find_package(NekoTuneSDK 3 REQUIRED)` 使用 SDK 3：`activate()` 接收 `sdk::ExtensionContext`，通过 `context.services().add()` 等
 能力接口注册功能。原生清单使用 `apiVersion: 3`，SDK 2.x 插件需要按新接口迁移并重新构建。
 
 1. 在 `extension.json` 修改 `id`、名称和版本；ID 发布后保持不变。
@@ -28,7 +28,7 @@ Qt 不在默认搜索路径时，将其前缀也加入 `CMAKE_PREFIX_PATH`（用
 
 在 GitHub 仓库 Settings → Secrets and variables → Actions → Variables 设置
 `NEKOTUNE_SDK_TAG`，值为**已经提供 SDK 3 附件**的宿主 Release 标签。下载后确认
-`share/NekoTuneSDK/build-info.json` 的 `sdkVersion` 为 `3.0.0`，并核对工具链；不要使用仅有 SDK 2 的旧附件。
+`share/NekoTuneSDK/build-info.json` 的 `sdkVersion` 为 3.x，并核对工具链；不要使用仅有 SDK 2 的旧附件。
 将 workflow 的 `@main` 固定到包含 SDK 3 构建流程的宿主发布标签或提交 SHA；SDK 标签与工作流版本应对应。
 
 提交后，Actions 自动构建 Linux/Windows 包，产物在该次运行的 Artifacts 中。

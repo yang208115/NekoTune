@@ -16,14 +16,15 @@ namespace nekotune::audio {
 class IDspModule {
   public:
     virtual ~IDspModule() = default;
-    // Allocate audio buffers here. Processing and resetting run on the render
-    // thread and must not allocate or wait.
+    // Allocate audio buffers here. Modules on the device thread must never
+    // allocate or wait.
     virtual void prepare(int sampleRate, std::size_t maxBlockSize, std::size_t channels) = 0;
     virtual void reset() noexcept = 0;
     // Interleaved PCM. Both offsets and lengths count frames per channel.
     virtual void processBlock(std::span<float> buffer, std::size_t startSample,
                               std::size_t numSamples) noexcept = 0;
     virtual bool isActive() const noexcept = 0;
+    virtual bool isAvailable() const noexcept { return isActive(); }
     virtual bool hasClippingRisk() const noexcept = 0;
     virtual std::size_t latencyFrames() const noexcept = 0;
 };

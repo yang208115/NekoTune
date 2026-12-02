@@ -1,19 +1,21 @@
 #pragma once
 #include "infrastructure/extensions/runtime/extension_runtime.h"
 #include <nekotune/sdk/extension_context.h>
+#include <nekotune/sdk/dsp_registration.h>
 #include <QMutex>
 #include <atomic>
 
 namespace nekotune {
 class PluginManager;
 
-class HostContext final : public sdk::ExtensionContext {
+class HostContext final : public sdk::ExtensionContext, public sdk::Dsp {
     using Run = ExtensionRuntime;
 
   public:
     HostContext(PluginManager *manager, std::weak_ptr<Run> run, QString id, QString version,
                 QString directory, QString dataDirectory, QVariantMap config);
     const sdk::ExtensionInfo &info() const override { return m_info; }
+    sdk::RegistrationPtr add(sdk::IDspProvider &provider) override;
     void setConfig(const QVariantMap &config);
     sdk::Host &host() override { return m_host; }
     sdk::Events &events() override { return m_events; }

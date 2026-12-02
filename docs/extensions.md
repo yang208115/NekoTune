@@ -7,7 +7,7 @@ NekoTune 的扩展由 C++ 原生库（Qt 插件）和可选 QML 界面组成。�
 社区扩展维护在作者自己的仓库，不需要下载或编译整个宿主。
 
 1. 从目标宿主的 Release 下载对应平台的 `NekoTuneSDK-<宿主版本>-<linux|windows>-x64.zip`
-   和 `.sha256`，核对校验值后解压。选择包含 SDK 3.0.0 的附件，旧 Release 可能没有 SDK 或仍提供旧版接口。
+   和 `.sha256`，核对校验值后解压。选择包含 SDK 3 的附件，旧 Release 可能没有 SDK 或仍提供旧版接口。
 2. 根据 `share/NekoTuneSDK/build-info.json` 准备 Qt 和编译器。SDK 包只含头文件、
    CMake 工具、模板和环境信息，不包含 Qt 或编译器；安装的 SDK 会在配置阶段拒绝
    平台、Qt 小版本或编译器主版本不匹配的原生工程。

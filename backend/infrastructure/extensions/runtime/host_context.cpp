@@ -48,6 +48,36 @@ std::unique_ptr<sdk::ThreadAttribution> HostContext::attributeThread() {
     return std::make_unique<Attribution>(m_info.id);
 }
 
+sdk::RegistrationPtr HostContext::add(sdk::IDspProvider &provider) {
+    // The optional facet consumes the provider synchronously during registration.
+    if (QThread::currentThread() != m_manager->thread())
+        return {};
+    const auto run = m_run.lock();
+    if (!run || run->state == ExtensionState::Stopping || m_manager->m_closing)
+        return {};
+    const auto entry = m_manager->m_entries.value(run->id);
+    const auto allowed = checkDspRegistration(entry.trusted, !entry.manifest.library.isEmpty(), m_manager->m_safeMode);
+    if (!allowed) {
+        m_manager->recordLog(run->id, "error", allowed.error().message);
+        return {};
+    }
+
+    Result<quint64> registration = failure("DSP registration failed");
+    if (!m_manager->guarded(run->id, [&] {
+            const auto descriptor = provider.descriptor();
+            auto node = provider.create();
+            registration = m_manager->m_dsp.add(run->id, descriptor, std::move(node),
+                                                run->state == ExtensionState::Running);
+        }))
+        return {};
+    if (!registration) {
+        m_manager->recordLog(run->id, "error", registration.error().message);
+        return {};
+    }
+    return std::make_unique<HostRegistration>(m_manager, m_run,
+        [manager = m_manager, token = registration.value()](Run &) { manager->m_dsp.remove(token); });
+}
+
 void HostContext::setConfig(const QVariantMap &config) {
     QMutexLocker lock(&m_mutex);
     m_config = config;

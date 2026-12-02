@@ -1,4 +1,5 @@
 #pragma once
+#include "domain/playback/extension_dsp_settings.h"
 #include "domain/playback/playback_backend.h"
 #include "audio_engine/dsp_chain.h"
 #include <QSet>
@@ -89,6 +90,10 @@ class PlaybackBackendSupervisor final : public IPlaybackBackend {
         m_effectsRack = settings;
         m_active->setEffectsRack(settings);
     }
+    void setExtensionDspProgram(const ExtensionDspProgram &program) override {
+        m_extensionDsp = program;
+        m_active->setExtensionDspProgram(program);
+    }
     void setConvolution(const audio::RackConvolution &convolution) override {
         m_convolution = convolution;
         m_active->setConvolution(convolution);
@@ -120,6 +125,7 @@ class PlaybackBackendSupervisor final : public IPlaybackBackend {
     QSet<QUrl> m_sources;
     EqualizerSettings m_equalizer;
     audio::EffectsRackSettings m_effectsRack;
+    ExtensionDspProgram m_extensionDsp;
     audio::RackConvolution m_convolution;
     ReplayGainSettings m_replayGain;
     double m_volume = .8, m_rate = 1;

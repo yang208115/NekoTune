@@ -2,6 +2,7 @@
 
 #include "audio_engine/signal_telemetry.h"
 #include "domain/playback/replay_gain.h"
+#include <QMap>
 
 namespace nekotune {
 
@@ -21,11 +22,18 @@ struct AudioSignalRoute {
     bool operator==(const AudioSignalRoute &) const = default;
 };
 
+struct ExtensionDspPathNode {
+    QString id, name, error;
+    bool operator==(const ExtensionDspPathNode &) const = default;
+};
+
 struct AudioSignalPath {
     bool supported = false;
     QList<AudioSignalRoute> routes;
     QString replayGainMode = QStringLiteral("off");
     audio::RackStatus rack;
+    std::uint64_t rackRevision = 0;
+    QMap<unsigned, ExtensionDspPathNode> extensionDsp;
     int limiterLookaheadFrames = 0;
     QString device, driver, outputMode;
     int outputSampleRate = 0, callbackSampleRate = 0;

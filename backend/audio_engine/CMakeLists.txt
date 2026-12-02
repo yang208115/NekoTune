@@ -6,6 +6,7 @@ endif()
 add_library(nekotune_audio_engine STATIC
     dsp_chain.cpp
     convolution.cpp
+    extension_dsp.cpp
     builtin_effects.cpp
     equalizer.cpp
     apo_preset.cpp
@@ -17,6 +18,7 @@ add_library(nekotune_audio_engine STATIC
     native_audio_output_device.cpp
 )
 target_compile_features(nekotune_audio_engine PUBLIC cxx_std_20)
+target_include_directories(nekotune_audio_engine PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../../sdk/include")
 target_include_directories(nekotune_audio_engine PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 set_target_properties(nekotune_audio_engine PROPERTIES
     CXX_EXTENSIONS OFF AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)

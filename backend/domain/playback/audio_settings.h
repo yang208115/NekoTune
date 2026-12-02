@@ -4,6 +4,7 @@
 #include "domain/result.h"
 #include "domain/playback/replay_gain.h"
 #include "domain/playback/convolution_settings.h"
+#include "domain/playback/extension_dsp_settings.h"
 #include <QString>
 #include <algorithm>
 #include <array>
@@ -50,6 +51,7 @@ struct AudioSettings {
     std::vector<NamedEqPreset> eqPresets;
     audio::EffectsRackSettings effectsRack;
     ConvolutionSettings convolution;
+    ExtensionDspSettings extensionDsp;
     bool operator==(const AudioSettings &) const = default;
 };
 inline bool validEqGain(double gain) {

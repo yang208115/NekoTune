@@ -51,6 +51,50 @@ void registerPlayerApi(IpcRouter &router, ApiContext &api) {
             done(response(result, api.audioSettingsStatus()));
         }, true);
     }
+    router.registerMethod("player.set_extension_dsp", [&api](const QJsonObject &params, auto done) {
+        if (!api.audioSettings) {
+            done(error(failure("Audio settings unavailable", ErrorCode::Unavailable)));
+            return;
+        }
+        if (params.contains("order")) {
+            if (params.size() != 1 || !params.value("order").isArray()) {
+                done(error(failure("Invalid extension DSP order")));
+                return;
+            }
+            QStringList order;
+            for (const auto &value : params.value("order").toArray()) {
+                if (!value.isString()) {
+                    done(error(failure("DSP IDs must be strings")));
+                    return;
+                }
+                order.append(value.toString());
+            }
+            const auto result = api.audioSettings->reorderExtensionDsp(order);
+            done(response(result, api.audioSettingsStatus()));
+            return;
+        }
+        const auto id = params.value("id").toString();
+        const auto enabled = params.value("enabled");
+        const auto values = params.value("parameters");
+        const bool hasEnabled = params.contains("enabled"), hasValues = params.contains("parameters");
+        if (id.isEmpty() || (!hasEnabled && !hasValues) || params.size() != 1 + int(hasEnabled) + int(hasValues) ||
+            (hasEnabled && !enabled.isBool()) || (hasValues && !values.isObject())) {
+            done(error(failure("Invalid extension DSP node update")));
+            return;
+        }
+        QMap<QString, double> parameters;
+        const auto object = values.toObject();
+        for (auto it = object.begin(); it != object.end(); ++it) {
+            if (!it->isDouble() || !std::isfinite(it->toDouble())) {
+                done(error(failure("DSP parameter values must be finite numbers")));
+                return;
+            }
+            parameters.insert(it.key(), it->toDouble());
+        }
+        const auto result = api.audioSettings->updateExtensionDsp(
+            id, hasEnabled ? std::optional<bool>(enabled.toBool()) : std::nullopt, parameters);
+        done(response(result, api.audioSettingsStatus()));
+    }, true);
     router.registerMethod("player.set_convolution", [&api](const QJsonObject &params, auto done) {
         if (!api.audioSettings) {
             done(error(failure("convolution_unavailable", ErrorCode::Unavailable)));

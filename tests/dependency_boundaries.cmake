@@ -45,6 +45,8 @@ set(CXX20_HEADERS
     stddef.h stdint.h stdio.h stdlib.h string.h time.h uchar.h wchar.h wctype.h)
 set(AUDIO_ENGINE_DIR "${SOURCE_DIR}/backend/audio_engine")
 file(GLOB_RECURSE AUDIO_ENGINE_FILES LIST_DIRECTORIES FALSE "${AUDIO_ENGINE_DIR}/*")
+set(PURE_DSP_SDK_HEADER "${SOURCE_DIR}/sdk/include/nekotune/sdk/dsp_provider.h")
+list(APPEND AUDIO_ENGINE_FILES "${PURE_DSP_SDK_HEADER}")
 foreach(PATH IN LISTS AUDIO_ENGINE_FILES)
     if(PATH STREQUAL "${AUDIO_ENGINE_DIR}/third_party/miniaudio.h")
         continue() # Pinned upstream platform adapter. Check all first-party includes below.
@@ -64,6 +66,9 @@ foreach(PATH IN LISTS AUDIO_ENGINE_FILES)
         set(HEADER "${CMAKE_MATCH_2}")
         if(HEADER IN_LIST CXX20_HEADERS AND DIRECTIVE MATCHES "<")
             continue()
+        endif()
+        if(HEADER STREQUAL "nekotune/sdk/dsp_provider.h" AND NOT PATH STREQUAL PURE_DSP_SDK_HEADER)
+            continue() # The same check audits the SDK header itself.
         endif()
         if(HEADER MATCHES "^audio_engine/([a-zA-Z0-9_]+/)*[a-zA-Z0-9_.]+$")
             file(REAL_PATH "${AUDIO_ENGINE_DIR}/../${HEADER}" LOCAL_HEADER)

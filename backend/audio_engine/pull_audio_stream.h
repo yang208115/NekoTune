@@ -12,8 +12,8 @@
 
 namespace nekotune::audio {
 
-// The player thread supplies raw PCM and consumes progress/capture. The
-// device thread owns DSP state and hardware queue accounting.
+// The player thread supplies PCM and consumes progress/capture. The
+// device thread owns the fixed DSP stages and hardware queue accounting.
 class PullAudioStream final {
   public:
     static constexpr std::size_t BlockFrames = 512;
@@ -24,7 +24,7 @@ class PullAudioStream final {
     };
 
     bool prepare(int rate, std::size_t capacity, std::size_t outputLatency, std::uint64_t generation,
-                 const RackSettings &settings, std::size_t fadeInFrames = 0);
+                 const RackSettings &settings, std::size_t fadeInFrames = 0, bool sourceRack = false);
     // The rear rack's fixed latency is constant for a prepared stream.
     bool publish(const RackSettings &settings) noexcept {
         return settings.limiterEnabled == m_limiterEnabled && m_dsp.publish(settings);
@@ -37,7 +37,11 @@ class PullAudioStream final {
     RackStatus configuredRack() const noexcept { return m_dsp.configuredRack(); }
     void setVolume(float volume) noexcept { m_volume.store(volume, std::memory_order_relaxed); }
     void setCapture(bool capture) noexcept { m_capture.store(capture, std::memory_order_relaxed); }
-    std::size_t write(std::span<const float> samples, std::uint64_t generation) noexcept;
+    // Odd tokens denote active subscriptions. A producer must use the same
+    // token for measuring and queuing PCM.
+    std::uint64_t telemetrySubscription() const noexcept { return m_subscription.load(std::memory_order_acquire); }
+    std::size_t write(std::span<const float> samples, std::uint64_t generation,
+                      const DspObservation *source = nullptr, std::uint64_t subscription = 0) noexcept;
     void finishInput(std::uint64_t generation) noexcept;
     std::size_t writableFrames() const noexcept { return m_ring.writableFrames(); }
     std::size_t queuedFrames() const noexcept { return m_ring.queuedFrames(); }
@@ -59,6 +63,17 @@ class PullAudioStream final {
         LevelStats levels;
         std::uint64_t subscription = 0, stream = 0;
     };
+
+    struct SourceObservation {
+        std::uint64_t first = 0, end = 0, subscription = 0;
+        DspObservation dsp;
+    };
+    void readSourceObservation(std::size_t frames, ObservationBlock *observation) noexcept;
+
+    std::array<SourceObservation, 128> m_sourceObservations{};
+    std::atomic<std::uint64_t> m_sourceRead{0}, m_sourceWrite{0};
+    std::uint64_t m_framesWritten = 0, m_framesRead = 0, m_lastSourceSubscription = 0, m_lastRackRevision = 0;
+    bool m_sourceRack = false;
 
     void publishObservation(const ObservationBlock &block) noexcept;
     void capture(std::span<const float> samples, std::size_t frames) noexcept;

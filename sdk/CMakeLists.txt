@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.28)
+set(NEKOTUNE_SDK_VERSION 3.1.0)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-    project(NekoTuneSDK VERSION 3.0.0 LANGUAGES CXX)
+    project(NekoTuneSDK VERSION "${NEKOTUNE_SDK_VERSION}" LANGUAGES CXX)
 endif()
 
 # Header-only extension SDK shared by the host and native extensions. External extension
@@ -37,7 +38,7 @@ if(PROJECT_NAME STREQUAL "NekoTune" OR PROJECT_NAME STREQUAL "NekoTuneSDK")
         "${CMAKE_CURRENT_BINARY_DIR}/NekoTuneSDKConfig.cmake" INSTALL_DESTINATION "${config_dir}")
     # Additive capabilities increase the SDK minor; breaking changes increase the major and the plugin IID.
     write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/NekoTuneSDKConfigVersion.cmake"
-        VERSION 3.0.0 COMPATIBILITY SameMajorVersion ARCH_INDEPENDENT)
+        VERSION "${NEKOTUNE_SDK_VERSION}" COMPATIBILITY SameMajorVersion ARCH_INDEPENDENT)
     install(FILES
         "${CMAKE_CURRENT_BINARY_DIR}/NekoTuneSDKConfig.cmake"
         "${CMAKE_CURRENT_BINARY_DIR}/NekoTuneSDKConfigVersion.cmake"

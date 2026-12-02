@@ -1,6 +1,7 @@
 #pragma once
 #include "domain/extensions/extension_backend.h"
 #include "infrastructure/extensions/capabilities/capability_host.h"
+#include "infrastructure/extensions/capabilities/dsp_registry.h"
 #include "infrastructure/extensions/capabilities/contribution_registry.h"
 #include "infrastructure/extensions/capabilities/music_sources.h"
 #include "infrastructure/extensions/capabilities/lyrics_sources.h"
@@ -52,6 +53,7 @@ class PluginManager final : public IExtensionBackend, private CapabilityHost, pr
     void publish(const QVariantMap &event) override;
     IMusicSourceCatalog &musicSources() { return m_music; }
     ILyricsSourceCatalog &lyricsSources() { return m_lyrics; }
+    DspRegistry &dsp() { return m_dsp; }
     ShuffleStrategies &shuffle() { return m_shuffle; }
     ContributionCatalog &contributions() { return *this; }
 
@@ -120,6 +122,7 @@ class PluginManager final : public IExtensionBackend, private CapabilityHost, pr
     MusicSources m_music{*this};
     LyricsSources m_lyrics{*this};
     ShuffleStrategies m_shuffle{*this};
+    DspRegistry m_dsp;
     ServiceBus m_bus{*this};
     ExtensionStorage m_storage{m_packages};
     SecretVault m_vault{m_packages};

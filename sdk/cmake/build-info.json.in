@@ -1,5 +1,5 @@
 {
-  "sdkVersion": "3.0.0",
+  "sdkVersion": "@NEKOTUNE_SDK_VERSION@",
   "hostVersion": "@NEKOTUNE_SDK_HOST_VERSION@",
   "system": "@CMAKE_SYSTEM_NAME@",
   "processor": "@CMAKE_SYSTEM_PROCESSOR@",

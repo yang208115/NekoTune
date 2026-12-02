@@ -5,10 +5,12 @@
 namespace nekotune::audio {
 
 bool PullAudioStream::prepare(int rate, std::size_t capacity, std::size_t outputLatency,
-                              std::uint64_t generation, const RackSettings &settings, std::size_t fadeInFrames) {
+                              std::uint64_t generation, const RackSettings &settings, std::size_t fadeInFrames, bool sourceRack) {
     m_observationStream.fetch_add(1, std::memory_order_release);
     m_ring.prepare(capacity, 2);
     m_ring.reset(generation);
+    m_sourceRack = sourceRack;
+    m_sourceRead = m_sourceWrite = m_framesWritten = m_framesRead = m_lastSourceSubscription = m_lastRackRevision = 0;
     m_dsp.prepare(rate, BlockFrames, 2);
     if (!m_dsp.publish(settings))
         return false;
@@ -63,6 +65,7 @@ std::optional<SignalTelemetry> PullAudioStream::takeTelemetry() noexcept {
         levels.sumSquares += block.levels.sumSquares;
         levels.samples += block.levels.samples;
         telemetry.dsp.rack = block.dsp.rack;
+        telemetry.dsp.rackRevision = block.dsp.rackRevision;
         telemetry.dsp.compressorGainReductionDb = std::max(telemetry.dsp.compressorGainReductionDb,
                                                             block.dsp.compressorGainReductionDb);
         telemetry.dsp.limiterGainReductionDb = std::max(telemetry.dsp.limiterGainReductionDb,
@@ -80,8 +83,48 @@ std::optional<SignalTelemetry> PullAudioStream::takeTelemetry() noexcept {
     return telemetry;
 }
 
-std::size_t PullAudioStream::write(std::span<const float> samples, std::uint64_t generation) noexcept {
-    return inputEnded() ? 0 : m_ring.write(samples, generation);
+std::size_t PullAudioStream::write(std::span<const float> samples, std::uint64_t generation,
+                                   const DspObservation *source, std::uint64_t subscription) noexcept {
+    if (inputEnded() || generation != m_generation || samples.size() % 2)
+        return 0;
+    const auto frames = std::min(samples.size() / 2, writableFrames());
+    if (m_sourceRack && frames) {
+        if (source && (subscription & 1) && subscription == telemetrySubscription()) {
+            const auto write = m_sourceWrite.load(std::memory_order_relaxed);
+            if (write - m_sourceRead.load(std::memory_order_acquire) < m_sourceObservations.size()) {
+                m_sourceObservations[write % m_sourceObservations.size()] =
+                    {m_framesWritten, m_framesWritten + frames, subscription, *source};
+                m_sourceWrite.store(write + 1, std::memory_order_release);
+            }
+        }
+        m_framesWritten += frames;
+    }
+    // Publish sideband before making its PCM visible to the consumer.
+    return m_ring.write(samples.first(frames * 2), generation);
+}
+
+void PullAudioStream::readSourceObservation(std::size_t frames, ObservationBlock *observation) noexcept {
+    const auto end = m_framesRead + frames;
+    auto read = m_sourceRead.load(std::memory_order_relaxed);
+    const auto write = m_sourceWrite.load(std::memory_order_acquire);
+    for (; read != write; ++read) {
+        const auto &entry = m_sourceObservations[read % m_sourceObservations.size()];
+        if (entry.first >= end)
+            break;
+        if (observation && entry.end > m_framesRead && entry.subscription == observation->subscription) {
+            auto &dsp = observation->dsp;
+            dsp.rack = entry.dsp.rack;
+            dsp.rackRevision = entry.dsp.rackRevision;
+            dsp.rack.limiterActive = m_limiterEnabled;
+            dsp.compressorGainReductionDb = std::max(dsp.compressorGainReductionDb, entry.dsp.compressorGainReductionDb);
+            dsp.headroomEngaged |= entry.dsp.headroomEngaged;
+            dsp.preLimiterOverload |= entry.dsp.preLimiterOverload;
+        }
+        if (entry.end > end)
+            break;
+    }
+    m_sourceRead.store(read, std::memory_order_release);
+    m_framesRead = end;
 }
 
 void PullAudioStream::finishInput(std::uint64_t generation) noexcept {
@@ -140,7 +183,14 @@ bool PullAudioStream::pull(std::span<float> output) noexcept {
             observation.emplace();
             observation->subscription = subscription;
             observation->stream = m_observationStream.load(std::memory_order_acquire);
+            if (m_sourceRack && m_lastSourceSubscription != subscription) {
+                m_lastObservedRack = {};
+                m_lastObservedRack.limiterActive = m_limiterEnabled;
+                m_lastSourceSubscription = subscription;
+                m_lastRackRevision = 0;
+            }
             observation->dsp.rack = m_lastObservedRack;
+            observation->dsp.rackRevision = m_lastRackRevision;
         }
     }
     float peakReduction = 0;
@@ -152,7 +202,15 @@ bool PullAudioStream::pull(std::span<float> output) noexcept {
             const auto process = [&](std::size_t start, std::size_t count) {
                 if (!count)
                     return;
-                m_dsp.processBlock(block, start, count, observation ? &observation->dsp : nullptr);
+                if (m_sourceRack && observation) {
+                    DspObservation fixed;
+                    m_dsp.processBlock(block, start, count, &fixed);
+                    observation->dsp.preLimiterOverload |= fixed.preLimiterOverload;
+                    observation->dsp.limiterGainReductionDb = std::max(observation->dsp.limiterGainReductionDb,
+                                                                       fixed.limiterGainReductionDb);
+                } else {
+                    m_dsp.processBlock(block, start, count, observation ? &observation->dsp : nullptr);
+                }
                 peakReduction = std::max(peakReduction, m_dsp.gainReductionDb());
             };
             if (!m_ending) {
@@ -162,6 +220,8 @@ bool PullAudioStream::pull(std::span<float> output) noexcept {
                     // Observing EOF also acquires the last producer write.
                     valid += m_ring.read(block.subspan(valid * 2), m_generation);
                 }
+                if (m_sourceRack && valid)
+                    readSourceObservation(valid, observation ? &*observation : nullptr);
                 process(0, valid);
                 if (ended && m_ring.queuedFrames() == 0) {
                     m_ending = true;
@@ -208,6 +268,7 @@ bool PullAudioStream::pull(std::span<float> output) noexcept {
         output.front() = 0;
     if (observation && observation->levels.samples) {
         m_lastObservedRack = observation->dsp.rack;
+        m_lastRackRevision = observation->dsp.rackRevision;
         publishObservation(*observation);
     }
     m_gainReduction.store(peakReduction, std::memory_order_relaxed);

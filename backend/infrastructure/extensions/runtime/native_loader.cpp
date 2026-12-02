@@ -61,6 +61,8 @@ Result<QPluginLoader *> NativeLoader::loader(const QString &path) {
     auto *loader = m_loaders.value(path);
     if (!loader) {
         loader = new QPluginLoader(path, m_owner);
+        // DSP calls already in flight may return after deactivation.
+        loader->setLoadHints(loader->loadHints() | QLibrary::PreventUnloadHint);
         m_loaders.insert(path, loader);
     }
     // metaData() reads the ELF/PE section without mapping the library or running its code.

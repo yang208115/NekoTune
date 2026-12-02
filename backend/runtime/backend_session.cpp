@@ -186,6 +186,9 @@ BackendSession::BackendSession(std::unique_ptr<IPlaybackBackend> audio)
     connect(&m_history, &ListeningHistoryService::errorOccurred, &m_player, &PlayerEngine::errorOccurred);
     m_api.audioOutputs = &m_audioOutputs;
     m_api.audioSettings = &m_audioSettings;
+    connect(&m_extensionBackend.dsp(), &DspRegistry::changed, &m_audioSettings, [this] {
+        m_audioSettings.setExtensionDspCatalogue(m_extensionBackend.dsp().nodes());
+    });
     m_audioSettings.setAnalysisActions(
         [this](const QVector<int> &ids) -> Result<void> {
             for (int id : ids)
