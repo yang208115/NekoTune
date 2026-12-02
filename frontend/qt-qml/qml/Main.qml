@@ -125,9 +125,9 @@ ApplicationWindow {
     // The queue page also represents saved playlists, keyed by currentPlaylist.
     // Playlist identity is set before selecting that page so bindings agree.
     // No navigation action itself starts or replaces playback.
-    // A JS callable preserves optional arguments across Qt versions and extension contexts.
-    readonly property var navigate: function(id, playlistId) {
-        root.navigateTo(id, playlistId || 0)
+    // Use a QMetaMethod (not a QJSValue var property) so separate extension QQmlEngines can call it on Qt 6.12+.
+    function navigate(id) {
+        root.navigateTo(id, 0)
     }
     function navigateTo(id, playlistId) {
         nowPlayingOpen = false
@@ -193,7 +193,7 @@ ApplicationWindow {
     Shortcut { sequence: "Escape"; enabled: !root.popupActive; onActivated: { if (root.queueOpen) root.queueOpen = false; else root.closeNowPlaying() } }
     Connections {
         target: root.app.playlists
-        function onPlaylistCreated(id) { root.navigate("queue", id) }
+        function onPlaylistCreated(id) { root.navigateTo("queue", id) }
     }
     onViewModeChanged: queueOpen = false
     Connections {

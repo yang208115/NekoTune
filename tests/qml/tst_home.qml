@@ -73,6 +73,7 @@ Rectangle {
         property int currentPlaylist: 0
         property bool nowPlayingOpen: false
         function navigate(id, playlistId) { viewMode = id; currentPlaylist = playlistId || 0 }
+        function navigateTo(id, playlistId) { navigate(id, playlistId) }
         function openNowPlaying() { nowPlayingOpen = true }
         function queuePage() { return playlistPageStub }
     }

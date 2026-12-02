@@ -12,7 +12,10 @@ Rectangle {
         property real playbackRate: 1.0
         property bool playbackRateSupported: true
         property real requested: -1
+        property var audioSettings: ({})
+        property var audioTelemetry: ({})
         function setPlaybackRate(rate) { requested = rate }
+        function setAudioTelemetryVisible() {}
     }
     QtObject { id: fakeTransport; property bool connected: true }
     QtObject {
@@ -31,11 +34,11 @@ Rectangle {
         property bool queueOpen: false
         function openNowPlaying() {}
     }
-    QtObject { id: settingsClient }
-    Components.SettingsPanel {
+    Components.AudioEngineSettings {
         id: settings
         x: 24; y: 16; width: scene.width - 48; height: 600
-        client: settingsClient; translator: i18n; playback: rateController
+        controller: rateController; translator: i18n
+        activeModule: "playback"
         connected: fakeTransport.connected
     }
     Shell.BottomPlayer {
@@ -65,6 +68,7 @@ Rectangle {
             rateController.playbackRateSupported = true
             rateController.requested = -1
             fakeTransport.connected = true
+            settings.activeModule = "playback"
             scene.width = 1100
             waitForRendering(scene)
         }

@@ -23,7 +23,7 @@ Window {
         HoverHandler { id: windowHover }
         Rectangle {
             anchors.fill: parent
-            radius: Theme.radiusMd
+            radius: Theme.glassRadiusMd
             color: "#b318121f"
             visible: !window.manager.desktopLyricsLocked && windowHover.hovered
         }

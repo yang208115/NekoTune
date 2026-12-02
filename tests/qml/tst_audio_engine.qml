@@ -168,8 +168,22 @@ Rectangle {
     TestCase {
         name: "AudioEngine"
         when: windowShown
+        function scrollToItem(item) {
+            verify(item !== null)
+            const scroll = findChild(panel, "audioDetailScroll")
+            if (scroll && scroll.contentItem) {
+                const flick = scroll.contentItem
+                const pos = item.mapToItem(flick.contentItem, 0, 0)
+                const maxY = Math.max(0, flick.contentHeight - flick.height)
+                flick.contentY = Math.max(0, Math.min(maxY, pos.y + item.height / 2 - flick.height / 2))
+                waitForRendering(panel)
+            }
+        }
         function selectModule(id) {
             panel.activeModule = id
+            const scroll = findChild(panel, "audioDetailScroll")
+            if (scroll && scroll.contentItem)
+                scroll.contentItem.contentY = 0
             waitForRendering(panel)
         }
         function init() {
@@ -381,15 +395,19 @@ Rectangle {
         function test_dspRackToggleParametersAndPersistedOrder() {
             const rack = findChild(panel, "audioDspRack")
             const toggle = findChild(rack, "dspToggle_compressor")
+            scrollToItem(toggle)
             verify(!toggle.checked)
             mouseClick(toggle)
             compare(audio.requestedRack.compressor.enabled, true)
             verify(toggle.checked)
 
-            mouseClick(findChild(rack, "dspEdit_compressor"))
+            const editComp = findChild(rack, "dspEdit_compressor")
+            scrollToItem(editComp)
+            mouseClick(editComp)
             compare(panel.activeModule, "compressor")
             waitForRendering(panel)
             const threshold = findChild(panel, "dspNumber_threshold_db")
+            scrollToItem(threshold)
             threshold.forceActiveFocus()
             threshold.text = "-24.5"
             keyClick(Qt.Key_Return)
@@ -398,16 +416,21 @@ Rectangle {
             compare(audio.audioSettings.effects.compressor.ratio, 3)
 
             selectModule("dsp_rack")
-            mouseClick(findChild(rack, "dspUp_compressor"))
+            const upComp = findChild(rack, "dspUp_compressor")
+            scrollToItem(upComp)
+            mouseClick(upComp)
             compare(audio.requestedRack.order.join(), "compressor,equalizer,crossfeed,stereo_field,channel_matrix")
-            verify(!findChild(rack, "dspUp_compressor").enabled)
+            verify(!upComp.enabled)
             const resetBtn = findChild(rack, "dspResetOrder")
             verify(resetBtn.enabled)
 
-            mouseClick(findChild(rack, "dspEdit_channel_matrix"))
+            const editMatrix = findChild(rack, "dspEdit_channel_matrix")
+            scrollToItem(editMatrix)
+            mouseClick(editMatrix)
             compare(panel.activeModule, "channel_matrix")
             waitForRendering(panel)
             const mono = findChild(panel, "dspMatrix_mono")
+            scrollToItem(mono)
             mono.forceActiveFocus()
             keyClick(Qt.Key_Space)
             compare(audio.requestedRack.channel_matrix.mono, true, JSON.stringify(audio.requestedRack))
@@ -418,11 +441,14 @@ Rectangle {
             audio.audioSettings = Object.assign({}, audio.audioSettings, {effects: restored})
             compare(rack.order[0], "compressor")
             verify(findChild(rack, "dspToggle_compressor").checked)
+            scrollToItem(resetBtn)
             mouseClick(resetBtn)
             compare(audio.requestedRack.order.join(), "equalizer,compressor,crossfeed,stereo_field,channel_matrix")
             verify(!resetBtn.enabled)
 
-            mouseClick(findChild(rack, "dspEdit_compressor"))
+            const editCompAfter = findChild(rack, "dspEdit_compressor")
+            scrollToItem(editCompAfter)
+            mouseClick(editCompAfter)
             tryVerify(() => findChild(panel, "dspNumber_threshold_db") !== null)
             compare(findChild(panel, "dspNumber_threshold_db").text, "-24.5")
             selectModule("dsp_rack")
@@ -436,8 +462,11 @@ Rectangle {
             audio.audioSettings = Object.assign({}, audio.audioSettings,
                 {effects: effects, convolution: {path: "", normalize: true, trim_db: 0, mix: 1, enabled: false}})
             const toggle = findChild(panel, "dspToggle_convolution")
+            scrollToItem(toggle)
             verify(!toggle.enabled)
-            mouseClick(findChild(panel, "dspEdit_convolution"))
+            const editConv = findChild(panel, "dspEdit_convolution")
+            scrollToItem(editConv)
+            mouseClick(editConv)
             compare(panel.activeModule, "convolution")
             waitForRendering(panel)
             const dialog = findChild(panel, "convolutionFileDialog")
@@ -454,18 +483,23 @@ Rectangle {
             verify(path.text.includes("Room & hall.wav"))
             compare(path.textFormat, Text.PlainText)
             verify(findChild(panel, "convolutionLoadState").text.includes("870"))
+            scrollToItem(moduleToggle)
             mouseClick(moduleToggle)
             compare(audio.convolutionRequest.enabled, true)
             verify(moduleToggle.checked)
 
-            mouseClick(findChild(panel, "convolutionNormalize"))
+            const normalize = findChild(panel, "convolutionNormalize")
+            scrollToItem(normalize)
+            mouseClick(normalize)
             compare(audio.convolutionRequest.normalize, false)
             const trim = findChild(panel, "convolution_trim_db")
+            scrollToItem(trim)
             trim.forceActiveFocus()
             trim.text = "-7.5"
             keyClick(Qt.Key_Return)
             compare(audio.convolutionRequest.trim_db, -7.5)
             const mix = findChild(panel, "convolution_mix")
+            scrollToItem(mix)
             mix.forceActiveFocus()
             mix.text = "25"
             keyClick(Qt.Key_Return)
@@ -481,7 +515,9 @@ Rectangle {
             verify(moduleToggle.checked)
 
             selectModule("dsp_rack")
-            mouseClick(findChild(panel, "dspUp_convolution"))
+            const upConv = findChild(panel, "dspUp_convolution")
+            scrollToItem(upConv)
+            mouseClick(upConv)
             compare(audio.requestedRack.order[4], "convolution")
             selectModule("convolution")
             waitForRendering(panel)
@@ -638,22 +674,32 @@ Rectangle {
             compare(findChild(editor, "parametricEqQ").text, "1.41")
             verify(!editor.chainExpanded)
 
-            mouseClick(findChild(editor, "parametricEqChainToggle"))
+            const chainToggle = findChild(editor, "parametricEqChainToggle")
+            scrollToItem(chainToggle)
+            mouseClick(chainToggle)
             verify(editor.chainExpanded)
             waitForRendering(panel)
 
-            mouseClick(findChild(editor, "parametricEqBandCard1"))
+            const bandCard1 = findChild(editor, "parametricEqBandCard1")
+            scrollToItem(bandCard1)
+            mouseClick(bandCard1)
             compare(editor.selectedBand, 1)
             compare(findChild(editor, "parametricEqFrequency").text, "8000")
 
-            mouseClick(findChild(editor, "parametricEqQNarrow"))
+            const qNarrow = findChild(editor, "parametricEqQNarrow")
+            scrollToItem(qNarrow)
+            mouseClick(qNarrow)
             tryVerify(() => Math.abs(editor.working.bands[1].q - 4.32) < 0.01)
 
-            mouseClick(findChild(editor, "parametricEqResetGains"))
+            const resetGains = findChild(editor, "parametricEqResetGains")
+            scrollToItem(resetGains)
+            mouseClick(resetGains)
             compare(editor.working.bands[0].gain_db, 0)
             compare(editor.working.bands[1].gain_db, 0)
 
-            mouseClick(findChild(editor, "parametricEqResetStandard"))
+            const resetStd = findChild(editor, "parametricEqResetStandard")
+            scrollToItem(resetStd)
+            mouseClick(resetStd)
             compare(editor.working.bands.length, 31)
             verify(!findChild(editor, "parametricEqAdd").enabled)
         }
@@ -665,20 +711,27 @@ Rectangle {
             waitForRendering(panel)
             verify(!editor.chainExpanded)
 
-            mouseClick(findChild(editor, "parametricEqTone_vocal"))
+            const toneVocal = findChild(editor, "parametricEqTone_vocal")
+            scrollToItem(toneVocal)
+            mouseClick(toneVocal)
             compare(editor.activeSimpleTone, "vocal")
             compare(editor.working.bands.length, 31)
             compare(editor.working.bands[17].gain_db, 1.7)
             compare(findChild(editor, "parametricEqCurrentPresetLabel").text, editor.t("audio_eq_tone_vocal"))
 
-            mouseClick(findChild(editor, "parametricEqToneMore"))
+            const toneMore = findChild(editor, "parametricEqToneMore")
+            scrollToItem(toneMore)
+            mouseClick(toneMore)
             compare(Math.round(editor.simpleToneIntensity * 100), 110)
             verify(editor.working.bands[17].gain_db > 1.7)
 
-            mouseClick(findChild(editor, "parametricEqToneLess"))
+            const toneLess = findChild(editor, "parametricEqToneLess")
+            scrollToItem(toneLess)
+            mouseClick(toneLess)
             compare(Math.round(editor.simpleToneIntensity * 100), 100)
 
             const hold = findChild(editor, "parametricEqHoldBypass")
+            scrollToItem(hold)
             mousePress(hold)
             verify(editor.bypassHeld)
             verify(audio.previews.length >= 1)
@@ -687,13 +740,17 @@ Rectangle {
             verify(!editor.bypassHeld)
             compare(audio.previews[audio.previews.length - 1].bands.length, 31)
 
-            mouseClick(findChild(editor, "parametricEqTone_flat"))
+            const toneFlat = findChild(editor, "parametricEqTone_flat")
+            scrollToItem(toneFlat)
+            mouseClick(toneFlat)
             compare(editor.activeSimpleTone, "flat")
             compare(editor.working.bands[17].gain_db, 0)
 
             const toggle = findChild(editor, "parametricEqChainToggle")
+            scrollToItem(toggle)
             mouseClick(toggle)
             verify(editor.chainExpanded)
+            scrollToItem(toggle)
             mouseClick(toggle)
             verify(!editor.chainExpanded)
         }
@@ -718,24 +775,33 @@ Rectangle {
             const editor = findChild(panel, "parametricEqEditor")
             tryVerify(() => editor.visible)
 
-            mouseClick(findChild(editor, "parametricEqBuiltinCat_target"))
+            const catTarget = findChild(editor, "parametricEqBuiltinCat_target")
+            scrollToItem(catTarget)
+            mouseClick(catTarget)
             compare(editor.filteredBuiltinPresets.length, 1)
             compare(editor.filteredBuiltinPresets[0].id, "harman_2018")
             findChild(editor, "parametricEqBuiltinPreset").activated(0)
             compare(editor.working.bands.length, 31)
             compare(editor.working.bands[17].gain_db, 1.5)
 
-            mouseClick(findChild(editor, "parametricEqBuiltinCat_style"))
+            const catStyle = findChild(editor, "parametricEqBuiltinCat_style")
+            scrollToItem(catStyle)
+            mouseClick(catStyle)
             const proPicker = findChild(editor, "parametricEqBuiltinPreset")
             proPicker.currentIndex = 1
-            mouseClick(findChild(editor, "parametricEqApplyBuiltin"))
+            const applyBuiltin = findChild(editor, "parametricEqApplyBuiltin")
+            scrollToItem(applyBuiltin)
+            mouseClick(applyBuiltin)
             compare(editor.working.bands.length, 31)
             compare(editor.working.bands[17].gain_db, 3)
 
-            mouseClick(findChild(editor, "parametricEqBuiltinCat_utility"))
+            const catUtility = findChild(editor, "parametricEqBuiltinCat_utility")
+            scrollToItem(catUtility)
+            mouseClick(catUtility)
             compare(editor.filteredBuiltinPresets.length, 1)
             compare(editor.filteredBuiltinPresets[0].id, "sub_cleanup")
-            mouseClick(findChild(editor, "parametricEqApplyBuiltin"))
+            scrollToItem(applyBuiltin)
+            mouseClick(applyBuiltin)
             compare(editor.working.bands.length, 2)
             compare(editor.working.bands[0].type, "high_pass")
             compare(editor.working.bands[1].gain_db, 1.5)

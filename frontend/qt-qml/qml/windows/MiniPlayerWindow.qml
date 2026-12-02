@@ -24,7 +24,7 @@ Window {
 
     Rectangle {
         anchors.fill: parent
-        radius: Theme.radiusMd
+        radius: Theme.glassRadiusMd
         color: Theme.bgRaised
         border.color: Theme.borderControl
         ColumnLayout {

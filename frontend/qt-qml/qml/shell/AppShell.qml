@@ -56,7 +56,7 @@ Item {
                     pages: layout.shell.pages.filter(page => page.id !== "music_sources" || layout.shell.hasBrowserSources)
                     currentPlaylist: layout.shell.currentPlaylist
                     visible: !layout.immersedLyrics
-                    onPlaylistRequested: id => layout.shell.navigate("queue", id)
+                    onPlaylistRequested: id => layout.shell.navigateTo("queue", id)
                     onNewPlaylistRequested: if (layout.shell.queuePage()) layout.shell.queuePage().newPlaylist()
                 }
 

@@ -51,7 +51,7 @@ GlassCard {
     function openDefaultPlaylist() {
         if (currentPlaylist > 0) playlistRequested(currentPlaylist)
         else if (playlistItems.length > 0) playlistRequested(Number(playlistItems[0].id))
-        else shell.navigate("queue", 0)
+        else shell.navigateTo("queue", 0)
     }
 
     component RailButton: Button {

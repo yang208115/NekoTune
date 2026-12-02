@@ -724,6 +724,7 @@ Item {
                 // Scrollable module content area
                 ScrollView {
                     id: detailScroll
+                    objectName: "audioDetailScroll"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true

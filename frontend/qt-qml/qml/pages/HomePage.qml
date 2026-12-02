@@ -276,7 +276,7 @@ Item {
                                 subtle: true
                                 subtleBg: "transparent"
                                 subtleBorder: "transparent"
-                                onClicked: page.shell.navigate("queue", Number(page.playlists[0].id))
+                                onClicked: page.shell.navigateTo("queue", Number(page.playlists[0].id))
                             }
                             IconButton {
                                 objectName: "homeNewPlaylistButton"
@@ -302,7 +302,7 @@ Item {
                                     implicitHeight: 72; padding: 10; hoverEnabled: true
                                     objectName: "homePlaylist" + modelData.id
                                     Accessible.name: String(modelData.name)
-                                    onClicked: page.shell.navigate("queue", Number(modelData.id))
+                                    onClicked: page.shell.navigateTo("queue", Number(modelData.id))
                                     ToolTip.visible: hovered || activeFocus
                                     ToolTip.text: String(modelData.name)
                                     background: Rectangle {
