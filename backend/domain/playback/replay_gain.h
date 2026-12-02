@@ -21,6 +21,7 @@ struct ReplayGainStatus {
     double gainDb = 0;
     QString source = QStringLiteral("off");
     bool peakLimited = false;
+    bool operator==(const ReplayGainStatus &) const = default;
 };
 inline ReplayGainStatus resolveReplayGain(const ReplayGainSettings &settings, const ReplayGainData &data,
                                           bool supported = true) {

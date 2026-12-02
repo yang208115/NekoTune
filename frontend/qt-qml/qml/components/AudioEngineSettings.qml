@@ -6,6 +6,7 @@ Rectangle {
     id: root
     required property var controller
     required property var translator
+    property Flickable viewport: null
     readonly property var settings: controller ? (controller.audioSettings || {}) : ({})
     readonly property var eq: settings.equalizer || ({})
     readonly property bool professional: eq.mode === "parametric"
@@ -72,6 +73,15 @@ Rectangle {
             objectName: "audioBackendRestartNotice"
             Layout.fillWidth: true; visible: Boolean(root.settings.restart_required)
             text: root.t("audio_backend_restart"); color: Theme.textSecondary; wrapMode: Text.WordWrap
+        }
+        AudioSignalPathView {
+            Layout.fillWidth: true
+            visible: root.settings.signal_path !== undefined
+            controller: root.controller
+            translator: root.translator
+            path: root.settings.signal_path || ({})
+            viewport: root.viewport
+            contentY: root.y + content.y + y
         }
         Label {
             Layout.fillWidth: true

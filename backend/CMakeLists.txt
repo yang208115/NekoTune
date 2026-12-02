@@ -10,6 +10,7 @@ add_library(nekotune_domain STATIC
     domain/lyrics/lrc_parser.cpp
     domain/lyrics/lyrics_provider.h
     domain/lyrics/lyrics_types.cpp
+    domain/playback/audio_signal_path.cpp
     domain/playback/playback_backend.h
     domain/playback/player_queue.cpp
     domain/playback/shuffle_strategy.cpp
@@ -133,6 +134,7 @@ add_library(nekotune_ipc STATIC
     ipc/api/extensions_api.cpp
     ipc/api/appearance_api.cpp
     ipc/api/music_api.cpp
+    ipc/audio_telemetry_publisher.cpp
     ipc/ipc_router.cpp
     ipc/ipc_server.cpp
     ipc/api/ai_api.cpp

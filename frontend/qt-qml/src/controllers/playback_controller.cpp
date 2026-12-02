@@ -6,7 +6,12 @@
 #include <QSaveFile>
 PlaybackController::PlaybackController(IpcClient &client) : FeatureController(client) {
     connect(&client, &IpcClient::eventReceived, this, [this](const QJsonObject &event) {
-        auto name = event.value("event").toString();
+        const auto name = event.value("event").toString();
+        if (name == "player.audio_telemetry") {
+            if (m_acceptAudioTelemetry)
+                applyAudioTelemetry(event.value("audio_telemetry").toObject().toVariantMap());
+            return;
+        }
         if (name.startsWith("player."))
             apply(event);
         else if (name == "server.connected")
@@ -14,11 +19,51 @@ PlaybackController::PlaybackController(IpcClient &client) : FeatureController(cl
         if (name == "player.seeked")
             emit seeked(event.value("position").toInteger(), event.value("queue_id").toInt());
     });
+    connect(&client, &IpcClient::connectedChanged, this, [this] {
+        if (!m_telemetryViews.isEmpty())
+            syncAudioTelemetry();
+    });
     connect(&client, &IpcClient::responseReceived, this, [this](const QString &, const QJsonObject &data) {
         if ((data.contains("state") && data.contains("volume")) || data.contains("audio_settings"))
             apply(data);
     });
 }
+void PlaybackController::setAudioTelemetryVisible(QObject *view, bool visible) {
+    if (!view || visible == m_telemetryViews.contains(view))
+        return;
+    if (visible) {
+        m_telemetryViews.insert(view, connect(view, &QObject::destroyed, this, [this](QObject *removed) {
+            setAudioTelemetryVisible(removed, false);
+        }));
+        if (m_telemetryViews.size() == 1)
+            syncAudioTelemetry();
+    } else {
+        disconnect(m_telemetryViews.take(view));
+        if (m_telemetryViews.isEmpty())
+            syncAudioTelemetry();
+    }
+}
+
+void PlaybackController::syncAudioTelemetry() {
+    const auto revision = ++m_telemetryRequest;
+    const bool enabled = !m_telemetryViews.isEmpty();
+    m_acceptAudioTelemetry = false;
+    applyAudioTelemetry({});
+    if (m_client.connected()) {
+        send("player.subscribe_audio_telemetry", {{"enabled", enabled}}, [this, revision, enabled](const auto &, const auto &error) {
+            if (revision == m_telemetryRequest)
+                m_acceptAudioTelemetry = enabled && error.isEmpty();
+        }, false);
+    }
+}
+
+void PlaybackController::applyAudioTelemetry(QVariantMap telemetry) {
+    if (m_audioTelemetry != telemetry) {
+        m_audioTelemetry = std::move(telemetry);
+        emit audioTelemetryChanged();
+    }
+}
+
 void PlaybackController::apply(const QJsonObject &data) {
     bool shuffleChanged = false;
     if (data.contains("shuffle_strategies")) {

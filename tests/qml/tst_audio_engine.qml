@@ -10,6 +10,12 @@ Rectangle {
     QtObject {
         id: audio
         property var audioSettings: ({})
+        property var audioTelemetry: ({})
+        property var subscriptions: []
+        function setAudioTelemetryVisible(view, visible) {
+            subscriptions = subscriptions.concat([visible])
+            if (!visible) audioTelemetry = ({})
+        }
         property string requestedBackend: ""
         property var requestedEq: ({})
         property real requestedFade: -1
@@ -69,6 +75,18 @@ Rectangle {
         function analyzeLoudness() { ++analysisStarts }
         function cancelLoudnessAnalysis() { ++analysisCancels }
     }
+    Flickable {
+        id: viewport
+        width: 900; height: 700; contentHeight: 2400
+    }
+    Component {
+        id: temporaryPath
+        Components.AudioSignalPathView {
+            controller: audio
+            translator: scene.translator
+            path: audio.audioSettings.signal_path || ({})
+        }
+    }
     Components.AudioEngineSettings {
         id: panel
         x: 20; y: 12; width: scene.width - 40; height: implicitHeight
@@ -78,6 +96,11 @@ Rectangle {
         name: "AudioEngine"
         when: windowShown
         function init() {
+            panel.visible = true
+            panel.viewport = null
+            viewport.contentY = 0
+            audio.audioTelemetry = ({})
+            audio.subscriptions = []
             audio.audioSettings = {backend: "ffmpeg", active_backend: "ffmpeg", crossfade_seconds: 0,
                 crossfade_supported: true, equalizer_supported: true, effects_supported: true, restart_required: false,
                 effects: {order: ["equalizer", "compressor", "crossfeed", "stereo_field", "channel_matrix"],
@@ -98,6 +121,78 @@ Rectangle {
             editor.undoStacks = [[], []]; editor.redoStacks = [[], []]; editor.slots = [null, null]
             editor.activeSlot = 0; editor.selectedBand = 0; editor.errorText = ""
             waitForRendering(panel)
+        }
+        function showSignalPath() {
+            const rack = {order: ["compressor", "equalizer"],
+                modules: {compressor: {active: true, clippingRisk: true}, equalizer: {active: true}},
+                headroom: {active: true, gain_db: -2}, limiter: {active: true}}
+            function route(role, rate, gain) {
+                return {role: role, decode: {format: "flac", sample_rate: rate, channels: 2, bit_depth: 24},
+                    replay_gain: {mode: "track", gain_db: gain, source: "tag"}}
+            }
+            audio.audioSettings = Object.assign({}, audio.audioSettings, {signal_path: {
+                supported: true, routes: [route("outgoing", 44100, -3), route("incoming", 48000, 0)],
+                rack: rack, resampler_bypassed: false, limiter_lookahead_frames: 192,
+                output: {device: "<b>USB DAC</b>", driver: "ALSA", mode: "shared", sample_rate: 48000, callback_sample_rate: 48000},
+                bit_perfect_candidate: false, bit_perfect_reasons: ["sample_rate_mismatch", "crossfade"]
+            }})
+        }
+        function test_signalPathAndTelemetryRendering() {
+            showSignalPath()
+            tryVerify(() => audio.subscriptions.length === 1 && audio.subscriptions[0])
+            const path = audio.audioSettings.signal_path
+            const outgoing = findChild(panel, "audioPathRoute_outgoing")
+            verify(outgoing.text.includes("44100") && outgoing.text.includes("-3.0 dB") && outgoing.text.includes("24"))
+            verify(findChild(panel, "audioPathRoute_incoming").text.includes("0.0 dB"))
+            const device = findChild(panel, "audioPathOutput")
+            verify(device.text.includes("<b>USB DAC</b>") && device.text.includes("48000"))
+            compare(device.textFormat, Text.PlainText)
+            const resampler = findChild(panel, "audioPathResampler")
+            compare(resampler.text, panel.t("audio_path_resampling"))
+            verify(findChild(panel, "audioPathBitPerfect").text.includes(panel.t("audio_path_reason_sample_rate_mismatch")))
+            const order = findChild(panel, "audioPathRack").text
+            verify(order.indexOf(panel.t("audio_dsp_compressor")) < order.indexOf(panel.t("audio_dsp_equalizer")))
+            verify(order.includes(panel.t("audio_path_risk")))
+            const compressor = Object.assign({}, path.rack.modules.compressor, {gainReductionDb: 5.25})
+            const rack = Object.assign({}, path.rack, {
+                modules: Object.assign({}, path.rack.modules, {compressor: compressor}),
+                limiter: {active: true, engaged: true, gainReductionDb: 2},
+                headroom: {active: true, gain_db: -2, engaged: true}
+            })
+            audio.audioTelemetry = {available: true, peak: .5, rms: .25, rack: rack, pre_limiter_overload: true}
+            compare(findChild(panel, "audioMeter_peak").text, panel.t("audio_path_meter_peak") + " · -6.0 dBFS")
+            verify(findChild(panel, "audioMeter_rms").text.includes("-12.0 dBFS"))
+            verify(findChild(panel, "audioMeter_compressor_gr").text.includes("5.3 dB"))
+            verify(findChild(panel, "audioMeter_limiter_gr").text.includes("2.0 dB"))
+            verify(findChild(panel, "audioPathMeterAlerts").text.includes(panel.t("audio_path_limiter_engaged")))
+            waitForRendering(panel)
+            const screenshot = scene.fixtures.screenshotPath("signal-path")
+            if (screenshot) grabImage(scene).save(screenshot)
+        }
+        function test_signalTelemetryVisibilityAndDestruction() {
+            showSignalPath()
+            panel.viewport = viewport
+            tryCompare(audio, "subscriptions", [true])
+            panel.visible = false
+            tryCompare(audio, "subscriptions", [true, false])
+            panel.visible = true
+            tryCompare(audio, "subscriptions", [true, false, true])
+            viewport.contentY = 900
+            tryCompare(audio, "subscriptions", [true, false, true, false])
+            viewport.contentY = 0
+            tryCompare(audio, "subscriptions", [true, false, true, false, true])
+            panel.enabled = false
+            tryCompare(audio, "subscriptions", [true, false, true, false, true, false])
+            const view = temporaryPath.createObject(scene)
+            tryCompare(audio, "subscriptions", [true, false, true, false, true, false, true])
+            view.destroy()
+            tryCompare(audio, "subscriptions", [true, false, true, false, true, false, true, false])
+            panel.enabled = true
+        }
+        function cleanup() {
+            panel.enabled = true
+            panel.viewport = null
+            audio.audioSettings = ({})
         }
         function test_bandCommandsAndUnavailableFrequency() {
             const slider = findChild(panel, "audioEqualizerBand0")

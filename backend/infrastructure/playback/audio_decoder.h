@@ -9,6 +9,8 @@ struct DecodedAudioInfo {
     qint64 durationMs = 0;
     qint64 decodedFrames = 0;
     bool stereoLayout = false;
+    QString codec;
+    int channels = 0, bitDepth = 0;
     bool seekable = false;
     bool ready = false;
     bool eof = false;

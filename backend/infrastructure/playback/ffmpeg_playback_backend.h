@@ -50,10 +50,13 @@ class FFmpegPlaybackBackend final : public IPlaybackBackend {
     void setEqualizer(const EqualizerSettings &settings) override;
     void setEffectsRack(const audio::EffectsRackSettings &settings) override;
     float gainReductionDb() const override;
+    AudioSignalPath signalPath() const override { return m_signalPath; }
+    void setSignalTelemetryEnabled(bool enabled) override;
+    std::optional<audio::SignalTelemetry> takeSignalTelemetry() override;
     void setReplayGain(const ReplayGainSettings &settings) override;
     ReplayGainData replayGainData() const override { return m_replayGainData; }
     void updateReplayGainData(const QUrl &source, const ReplayGainData &data) override;
-    bool resamplerBypassed() const override { return m_resamplerBypassed; }
+    bool resamplerBypassed() const override { return m_signalPath.resamplerBypassed; }
     int outputSampleRate() const override { return m_sampleRate; }
 
   private:
@@ -69,7 +72,8 @@ class FFmpegPlaybackBackend final : public IPlaybackBackend {
     qint64 m_position = 0, m_duration = 0;
     quint64 m_generation = 0, m_deviceRevision = 0;
     double m_volume = .8;
-    bool m_seekable = false, m_resamplerBypassed = false;
+    AudioSignalPath m_signalPath;
+    bool m_seekable = false;
     bool m_injectedOutputAvailable = false;
     int m_sampleRate = 0;
 };

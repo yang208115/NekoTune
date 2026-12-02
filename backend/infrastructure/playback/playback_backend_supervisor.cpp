@@ -53,6 +53,7 @@ void PlaybackBackendSupervisor::install(std::unique_ptr<IPlaybackBackend> backen
     FORWARD(nextFailed, (quint64 token, const QString &message), (token, message))
     FORWARD(backendChanged, (), ())
     FORWARD(resamplerBypassChanged, (), ())
+    FORWARD(signalPathChanged, (), ())
     FORWARD(replayGainChanged, (), ())
 #undef FORWARD
     connect(active, &IPlaybackBackend::nextTrackStarted, this, [this, active](quint64 token) {
@@ -67,6 +68,7 @@ void PlaybackBackendSupervisor::install(std::unique_ptr<IPlaybackBackend> backen
     });
     connect(active, &IPlaybackBackend::decoderFailure, this, &PlaybackBackendSupervisor::decoderFailed);
     active->setPcmCaptureEnabled(m_captureEnabled);
+    active->setSignalTelemetryEnabled(m_telemetryEnabled);
     active->setVolume(m_volume);
     active->setPlaybackRate(m_rate);
     active->setEqualizer(m_equalizer);

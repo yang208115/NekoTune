@@ -2,6 +2,7 @@
 #include "domain/playback/player_state.h"
 #include "domain/result.h"
 #include "domain/playback/audio_settings.h"
+#include "domain/playback/audio_signal_path.h"
 #include <functional>
 #include <nekotune/sdk/pcm_provider.h>
 #include <QObject>
@@ -62,6 +63,9 @@ class IPlaybackBackend : public QObject {
     virtual void setEqualizer(const EqualizerSettings &) {}
     virtual void setEffectsRack(const audio::EffectsRackSettings &) {}
     virtual float gainReductionDb() const { return 0; }
+    virtual AudioSignalPath signalPath() const { return {}; }
+    virtual void setSignalTelemetryEnabled(bool) {}
+    virtual std::optional<audio::SignalTelemetry> takeSignalTelemetry() { return std::nullopt; }
     virtual void setReplayGain(const ReplayGainSettings &) {}
     virtual ReplayGainData replayGainData() const { return {}; }
     virtual void updateReplayGainData(const QUrl &, const ReplayGainData &) {}
@@ -96,6 +100,7 @@ class IPlaybackBackend : public QObject {
   signals:
     void backendChanged();
     void resamplerBypassChanged();
+    void signalPathChanged();
     void replayGainChanged();
     void decoderFailure(const QString &message, bool fallbackEligible);
     void nextReady(quint64 token);

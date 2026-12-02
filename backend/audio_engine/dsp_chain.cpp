@@ -65,6 +65,22 @@ class SettingsMailbox {
 
 double linearGain(double db) noexcept { return std::pow(10., db / 20); }
 
+bool filterClippingRisk(const EqFilter &filter) noexcept {
+    return hasGain(filter.type) ? filter.gainDb > 0 : filter.type != EqType::Notch && filter.q > .7071067811865476;
+}
+
+bool compressorClippingRisk(const EffectCoefficients &values) noexcept {
+    return values.compressor[5] > 1 && values.compressor[6] > 0;
+}
+
+bool crossfeedClippingRisk(const EffectCoefficients &values) noexcept {
+    return values.crossfeed[0] > 0;
+}
+
+bool stereoFieldClippingRisk(const EffectCoefficients &values) noexcept {
+    return std::max(values.stereoField[0], values.stereoField[1]) > 1;
+}
+
 class Equalizer final : public IDspModule {
   public:
     void prepare(int rate, std::size_t, std::size_t channels) override {
@@ -92,8 +108,7 @@ class Equalizer final : public IDspModule {
             auto &section = m_sections[i];
             const bool enabled = (settings.enabledBands & (1ull << i)) != 0;
             const auto &filter = settings.filters[i];
-            m_clippingRisk |= enabled &&
-                (hasGain(filter.type) ? filter.gainDb > 0 : filter.type != EqType::Notch && filter.q > .7071067811865476);
+            m_clippingRisk |= enabled && filterClippingRisk(filter);
             if (section.requested == enabled && section.target == filter)
                 continue;
             section.requested = enabled;
@@ -257,7 +272,8 @@ class Limiter final : public IDspModule {
         for (std::size_t i = start; i < start + frames; ++i)
             processFrame(buffer.subspan(i * m_channels, m_channels), 1);
     }
-    void processFrame(std::span<float> frame, float mix) noexcept {
+    template <bool Observe = false>
+    double processFrame(std::span<float> frame, float mix) noexcept {
         const float peak = m_detector.push(frame);
         // Keep the largest reconstructed peak until the last contributing
         // input sample has left the delay line.
@@ -287,6 +303,9 @@ class Limiter final : public IDspModule {
             frame[channel] = std::lerp(frame[channel], wet, mix);
         }
         m_write = (m_write + 1) % m_latency;
+        if constexpr (Observe)
+            return std::lerp(1., gain, double(mix));
+        return 1;
     }
     bool isActive() const noexcept override { return true; }
     bool hasClippingRisk() const noexcept override { return false; }
@@ -331,14 +350,15 @@ struct DspChain::Impl {
     double headroom = 1, targetHeadroom = 1;
     std::size_t headroomRamp = 0;
     static_assert(std::atomic<float>::is_always_lock_free);
-    std::atomic<float> peak{0}, gainReduction{0};
+    std::atomic<float> peak{0}, rms{0}, gainReduction{0};
+    RackStatus configured;
 
     static unsigned slot(std::uint64_t route) noexcept { return unsigned(route & 15) - 1; }
 
     void configureEffects(const EffectCoefficients &values, std::size_t ramp) noexcept {
-        compressor.configure(values.compressor, ramp, values.compressor[5] > 1 && values.compressor[6] > 0);
-        crossfeed.configure(values.crossfeed, ramp, values.crossfeed[0] > 0);
-        stereoField.configure(values.stereoField, ramp, std::max(values.stereoField[0], values.stereoField[1]) > 1);
+        compressor.configure(values.compressor, ramp, compressorClippingRisk(values));
+        crossfeed.configure(values.crossfeed, ramp, crossfeedClippingRisk(values));
+        stereoField.configure(values.stereoField, ramp, stereoFieldClippingRisk(values));
         channelMatrix.configure(values.channelMatrix, ramp);
     }
 
@@ -358,8 +378,10 @@ struct DspChain::Impl {
     void readSettings() noexcept {
         Snapshot next;
         if (mailbox.read(lastRead, next)) {
-            if (target.meter && !next.meter)
+            if (target.meter && !next.meter) {
                 peak.store(0, std::memory_order_relaxed);
+                rms.store(0, std::memory_order_relaxed);
+            }
             if (started && !fadeOutStart && route == next.route) {
                 configureEffects(next.effects, fadeFrames);
                 if ((target.enabledBands != next.enabledBands || target.filters != next.filters) || target.preamp != next.preamp)
@@ -380,7 +402,7 @@ struct DspChain::Impl {
         }
     }
 
-    void processRack(std::span<float> pcm) noexcept {
+    void processRack(std::span<float> pcm, DspObservation *observation) noexcept {
         while (!pcm.empty()) {
             if (!fadeOutStart && route != target.route) {
                 if (rackMix)
@@ -410,6 +432,8 @@ struct DspChain::Impl {
                 modules[slot(active)]->processBlock(effect, 0, frames);
 
             if (headroomRamp || headroom != 1) {
+                if (observation)
+                    observation->headroomEngaged |= headroom < 1 || targetHeadroom < 1;
                 for (std::size_t i = 0; i < frames; ++i) {
                     if (headroomRamp)
                         headroom = std::lerp(headroom, targetHeadroom, 1. / double(headroomRamp--));
@@ -436,16 +460,23 @@ struct DspChain::Impl {
         }
     }
 
-    void processLimiter(std::span<float> pcm) noexcept {
+    template <bool Observe>
+    double processLimiter(std::span<float> pcm) noexcept {
+        double minimumGain = 1;
         if (target.limiter && !limiterRunning) {
             limiterRunning = true;
             limiterWarmup = limiter.latencyFrames();
         }
         if (!limiterRunning)
-            return;
+            return minimumGain;
         if (target.limiter && limiterMix == fadeFrames) {
-            limiter.processBlock(pcm, 0, pcm.size() / channels);
-            return;
+            if constexpr (Observe) {
+                for (std::size_t i = 0; i < pcm.size(); i += channels)
+                    minimumGain = std::min(minimumGain, limiter.processFrame<true>(pcm.subspan(i, channels), 1));
+            } else {
+                limiter.processBlock(pcm, 0, pcm.size() / channels);
+            }
+            return minimumGain;
         }
         while (!pcm.empty()) {
             if (target.limiter) {
@@ -460,11 +491,22 @@ struct DspChain::Impl {
                 limiter.reset();
                 limiterRunning = false;
                 limiterWarmup = 0;
-                return;
+                break;
             }
-            limiter.processFrame(pcm.first(channels), float(limiterMix) / float(fadeFrames));
+            const auto gain = limiter.processFrame<Observe>(pcm.first(channels), float(limiterMix) / float(fadeFrames));
+            if constexpr (Observe)
+                minimumGain = std::min(minimumGain, gain);
             pcm = pcm.subspan(channels);
         }
+        return minimumGain;
+    }
+
+    RackStatus activeRack() const noexcept {
+        RackStatus status{route, 0, float(headroom), limiterRunning};
+        for (auto active = route; active; active >>= 4)
+            if (modules[slot(active)]->hasClippingRisk())
+                status.clippingRiskMask |= 1u << slot(active);
+        return status;
     }
 };
 
@@ -513,7 +555,34 @@ void DspChain::reset() noexcept {
     d->started = d->limiterRunning = false;
     d->route = d->rackMix = d->fadeOutStart = d->rackLatency = d->limiterMix = d->limiterWarmup = 0;
     d->peak.store(0, std::memory_order_relaxed);
+    d->rms.store(0, std::memory_order_relaxed);
     d->gainReduction.store(0, std::memory_order_relaxed);
+}
+
+std::optional<std::uint64_t> RackSettings::activeRoute(std::uint32_t available) const noexcept {
+    auto enabled = enabledEffects;
+    if (effects.compressor.enabled)
+        enabled |= effectBit(RackEffect::Compressor);
+    if (effects.crossfeed.enabled)
+        enabled |= effectBit(RackEffect::Crossfeed);
+    if (effects.stereoField.enabled)
+        enabled |= effectBit(RackEffect::StereoField);
+    if (effects.channelMatrix.enabled)
+        enabled |= effectBit(RackEffect::ChannelMatrix);
+    enabled &= available;
+    std::uint32_t seen = 0;
+    std::uint64_t route = 0;
+    unsigned shift = 0;
+    for (const auto slot : order) {
+        if (slot >= order.size() || (seen & (1u << slot)))
+            return std::nullopt;
+        seen |= 1u << slot;
+        if (enabled & (1u << slot)) {
+            route |= std::uint64_t(slot + 1) << shift;
+            shift += 4;
+        }
+    }
+    return route;
 }
 
 bool DspChain::publish(const RackSettings &settings) noexcept {
@@ -522,28 +591,10 @@ bool DspChain::publish(const RackSettings &settings) noexcept {
         return false;
     Snapshot next{};
     next.effects = effectCoefficients(settings.effects, d->rate);
-    auto enabled = settings.enabledEffects;
-    if (settings.effects.compressor.enabled)
-        enabled |= effectBit(RackEffect::Compressor);
-    if (settings.effects.crossfeed.enabled)
-        enabled |= effectBit(RackEffect::Crossfeed);
-    if (settings.effects.stereoField.enabled)
-        enabled |= effectBit(RackEffect::StereoField);
-    if (settings.effects.channelMatrix.enabled)
-        enabled |= effectBit(RackEffect::ChannelMatrix);
-    enabled &= d->available;
-    std::uint32_t seen = 0;
-    unsigned shift = 0;
-    for (std::size_t i = 0; i < d->modules.size(); ++i) {
-        const auto slot = settings.order[i];
-        if (slot >= d->modules.size() || (seen & (1u << slot)))
-            return false;
-        seen |= 1u << slot;
-        if (enabled & (1u << slot)) {
-            next.route |= std::uint64_t(slot + 1) << shift;
-            shift += 4;
-        }
-    }
+    const auto route = settings.activeRoute(d->available);
+    if (!route)
+        return false;
+    next.route = *route;
     next.limiter = settings.limiterEnabled;
     next.meter = settings.meterEnabled;
     const bool eqOn = (settings.enabledEffects & EqualizerEffect) != 0;
@@ -572,37 +623,79 @@ bool DspChain::publish(const RackSettings &settings) noexcept {
     // EQ's automatic headroom remains a user setting. The rear limiter
     // protects the sum of all enabled effects, including makeup gain.
     next.headroom = settings.autoHeadroom && eqOn ? linearGain(eqHeadroomDb(bands)) : 1;
+    std::uint32_t risk = 0;
+    bool eqRisk = next.preamp > 1;
+    for (std::size_t i = 0; eqOn && i < bands.size(); ++i)
+        eqRisk |= (next.enabledBands & (1ull << i)) && filterClippingRisk(next.filters[i]);
+    if (eqRisk)
+        risk |= EqualizerEffect;
+    if (compressorClippingRisk(next.effects))
+        risk |= effectBit(RackEffect::Compressor);
+    if (crossfeedClippingRisk(next.effects))
+        risk |= effectBit(RackEffect::Crossfeed);
+    if (stereoFieldClippingRisk(next.effects))
+        risk |= effectBit(RackEffect::StereoField);
+    std::uint32_t activeMask = 0;
+    for (auto active = next.route; active; active >>= 4)
+        activeMask |= 1u << Impl::slot(active);
+    d->configured = {next.route, risk & activeMask, float(next.headroom), settings.limiterEnabled};
     d->mailbox.publish(next);
     return true;
 }
 
 void DspChain::processBlock(std::span<float> buffer, std::size_t start, std::size_t frames) noexcept {
+    processBlock(buffer, start, frames, nullptr);
+}
+
+void DspChain::processBlock(std::span<float> buffer, std::size_t start, std::size_t frames,
+                            DspObservation *observation) noexcept {
     if (!d->channels || !frames || start > buffer.size() / d->channels ||
         frames > buffer.size() / d->channels - start)
         return;
     d->readSettings();
-    if (!isActive()) {
-        d->gainReduction.store(0, std::memory_order_relaxed);
-        return;
-    }
-    d->compressor.beginBlock();
     auto pcm = buffer.subspan(start * d->channels, frames * d->channels);
-    while (!pcm.empty()) {
-        const auto block = pcm.first(std::min(pcm.size(), d->wet.size()));
-        d->processRack(block);
-        d->processLimiter(block);
-        pcm = pcm.subspan(block.size());
+    float reduction = 0;
+    if (isActive()) {
+        d->compressor.beginBlock();
+        double limiterGain = 1;
+        auto remaining = pcm;
+        while (!remaining.empty()) {
+            const auto block = remaining.first(std::min(remaining.size(), d->wet.size()));
+            d->processRack(block, observation);
+            if (observation) {
+                observation->preLimiterOverload |= std::any_of(block.begin(), block.end(),
+                    [](float sample) { return std::abs(sample) > 1; });
+                limiterGain = std::min(limiterGain, d->processLimiter<true>(block));
+            } else {
+                d->processLimiter<false>(block);
+            }
+            remaining = remaining.subspan(block.size());
+        }
+        reduction = d->compressor.peakReductionDb();
+        if (observation && limiterGain < 1 - 1e-7)
+            observation->limiterGainReductionDb = std::max(observation->limiterGainReductionDb,
+                float(-20 * std::log10(limiterGain)));
+    } else if (observation) {
+        observation->preLimiterOverload |= std::any_of(pcm.begin(), pcm.end(),
+            [](float sample) { return std::abs(sample) > 1; });
     }
-    float peak = 0;
-    if (d->target.meter)
-        for (float sample : buffer.subspan(start * d->channels, frames * d->channels))
-            peak = std::max(peak, std::abs(sample));
-    d->peak.store(peak, std::memory_order_relaxed);
-    d->gainReduction.store(d->compressor.peakReductionDb(), std::memory_order_relaxed);
+    if (observation) {
+        observation->rack = d->activeRack();
+        observation->compressorGainReductionDb = std::max(observation->compressorGainReductionDb, reduction);
+    }
+    if (d->target.meter) {
+        LevelStats levels;
+        levels.observe(pcm);
+        d->peak.store(levels.peak, std::memory_order_relaxed);
+        d->rms.store(levels.rms(), std::memory_order_relaxed);
+    }
+    d->gainReduction.store(reduction, std::memory_order_relaxed);
 }
 
+RackStatus DspChain::configuredRack() const noexcept { return d->configured; }
+
 bool DspChain::isActive() const noexcept {
-    return d->route || d->target.route || d->limiterRunning || d->target.limiter || d->target.meter;
+    return d->route || d->target.route || d->limiterRunning || d->target.limiter;
 }
 
 bool DspChain::hasClippingRisk() const noexcept {
@@ -621,6 +714,8 @@ std::size_t DspChain::latencyFrames() const noexcept {
 std::size_t DspChain::lookaheadLatencyFrames() const noexcept { return d->limiter.latencyFrames(); }
 
 float DspChain::peakLevel() const noexcept { return d->peak.load(std::memory_order_relaxed); }
+
+float DspChain::rmsLevel() const noexcept { return d->rms.load(std::memory_order_relaxed); }
 
 float DspChain::gainReductionDb() const noexcept { return d->gainReduction.load(std::memory_order_relaxed); }
 

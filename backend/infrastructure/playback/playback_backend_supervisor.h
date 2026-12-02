@@ -88,6 +88,12 @@ class PlaybackBackendSupervisor final : public IPlaybackBackend {
         m_effectsRack = settings;
         m_active->setEffectsRack(settings);
     }
+    AudioSignalPath signalPath() const override { return m_active->signalPath(); }
+    void setSignalTelemetryEnabled(bool enabled) override {
+        m_telemetryEnabled = enabled;
+        m_active->setSignalTelemetryEnabled(enabled);
+    }
+    std::optional<audio::SignalTelemetry> takeSignalTelemetry() override { return m_active->takeSignalTelemetry(); }
     float gainReductionDb() const override { return m_active->gainReductionDb(); }
     bool resamplerBypassed() const override { return m_active->resamplerBypassed(); }
     int outputSampleRate() const override { return m_active->outputSampleRate(); }
@@ -111,7 +117,7 @@ class PlaybackBackendSupervisor final : public IPlaybackBackend {
     audio::EffectsRackSettings m_effectsRack;
     ReplayGainSettings m_replayGain;
     double m_volume = .8, m_rate = 1;
-    bool m_captureEnabled = false;
+    bool m_captureEnabled = false, m_telemetryEnabled = false;
     bool m_playIntent = false, m_triedFallback = false;
     quint64 m_generation = 0;
 };

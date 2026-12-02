@@ -12,6 +12,7 @@ add_library(nekotune_audio_engine STATIC
     true_peak.cpp
     spsc_pcm_ring.cpp
     pull_audio_stream.cpp
+    signal_telemetry.cpp
     native_audio_output_device.cpp
 )
 target_compile_features(nekotune_audio_engine PUBLIC cxx_std_20)

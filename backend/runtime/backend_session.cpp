@@ -80,6 +80,7 @@ BackendSession::BackendSession(std::unique_ptr<IPlaybackBackend> audio)
             m_lyrics,    m_imports, m_database.databasePath(),
             m_covers},
       m_scanner(m_imports, m_music, m_library, m_router.commands()),
+      m_telemetry(m_router, *m_audio),
       m_server(m_router, [this] { return m_api.status(); }),
       m_musicSources(
           m_extensionBackend.musicSources(), m_library, m_imports, m_router.commands(),

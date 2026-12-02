@@ -98,6 +98,7 @@ Item {
             visible: root.shows("playback") && root.playback !== null && Boolean(root.playback.audioSettings) && Object.keys(root.playback.audioSettings).length > 0
             controller: root.playback
             translator: root.translator
+            viewport: settingsScroll.contentItem as Flickable
             enabled: root.connected
         }
         LibraryStorageSettings {

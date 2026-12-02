@@ -6,11 +6,13 @@ namespace nekotune::audio {
 
 bool PullAudioStream::prepare(int rate, std::size_t capacity, std::size_t outputLatency,
                               std::uint64_t generation, const RackSettings &settings, std::size_t fadeInFrames) {
+    m_observationStream.fetch_add(1, std::memory_order_release);
     m_ring.prepare(capacity, 2);
     m_ring.reset(generation);
     m_dsp.prepare(rate, BlockFrames, 2);
     if (!m_dsp.publish(settings))
         return false;
+    m_lastObservedRack = m_dsp.configuredRack();
     m_limiterEnabled = settings.limiterEnabled;
     m_dspLatency = m_limiterEnabled ? m_dsp.lookaheadLatencyFrames() : 0;
     m_tail = m_dspLatency;
@@ -23,6 +25,59 @@ bool PullAudioStream::prepare(int rate, std::size_t capacity, std::size_t output
     m_gainReduction.store(0, std::memory_order_relaxed);
     m_audible = m_underruns = m_captureRead = m_captureWrite = 0;
     return true;
+}
+
+void PullAudioStream::setPlaying(bool playing) noexcept {
+    if (m_playing.exchange(playing, std::memory_order_acq_rel) && !playing)
+        m_observationStream.fetch_add(1, std::memory_order_release);
+}
+
+void PullAudioStream::setTelemetryEnabled(bool enabled) noexcept {
+    const auto subscription = m_subscription.load(std::memory_order_relaxed);
+    if (bool(subscription & 1) == enabled)
+        return;
+    m_subscription.store(subscription + 1, std::memory_order_release);
+    m_observationRead.store(m_observationWrite.load(std::memory_order_acquire), std::memory_order_release);
+}
+
+void PullAudioStream::publishObservation(const ObservationBlock &block) noexcept {
+    const auto write = m_observationWrite.load(std::memory_order_relaxed);
+    if (write - m_observationRead.load(std::memory_order_acquire) >= m_observations.size())
+        return;
+    m_observations[write % m_observations.size()] = block;
+    m_observationWrite.store(write + 1, std::memory_order_release);
+}
+
+std::optional<SignalTelemetry> PullAudioStream::takeTelemetry() noexcept {
+    const auto subscription = m_subscription.load(std::memory_order_relaxed);
+    const auto stream = m_observationStream.load(std::memory_order_acquire);
+    auto read = m_observationRead.load(std::memory_order_relaxed);
+    const auto write = m_observationWrite.load(std::memory_order_acquire);
+    LevelStats levels;
+    SignalTelemetry telemetry;
+    for (; read != write; ++read) {
+        const auto &block = m_observations[read % m_observations.size()];
+        if (block.subscription != subscription || block.stream != stream)
+            continue;
+        levels.peak = std::max(levels.peak, block.levels.peak);
+        levels.sumSquares += block.levels.sumSquares;
+        levels.samples += block.levels.samples;
+        telemetry.dsp.rack = block.dsp.rack;
+        telemetry.dsp.compressorGainReductionDb = std::max(telemetry.dsp.compressorGainReductionDb,
+                                                            block.dsp.compressorGainReductionDb);
+        telemetry.dsp.limiterGainReductionDb = std::max(telemetry.dsp.limiterGainReductionDb,
+                                                         block.dsp.limiterGainReductionDb);
+        telemetry.dsp.headroomEngaged |= block.dsp.headroomEngaged;
+        telemetry.dsp.preLimiterOverload |= block.dsp.preLimiterOverload;
+    }
+    m_observationRead.store(read, std::memory_order_release);
+    if (!levels.samples || !(subscription & 1) || !m_playing.load(std::memory_order_acquire) ||
+        stream != m_observationStream.load(std::memory_order_acquire))
+        return std::nullopt;
+    telemetry.peak = levels.peak;
+    telemetry.rms = levels.rms();
+    telemetry.clipped = levels.peak > 1;
+    return telemetry;
 }
 
 std::size_t PullAudioStream::write(std::span<const float> samples, std::uint64_t generation) noexcept {
@@ -78,6 +133,16 @@ bool PullAudioStream::pull(std::span<float> output) noexcept {
     const auto playedBefore = m_played;
     const auto submittedBefore = m_submitted;
     const bool wasDrained = drained();
+    std::optional<ObservationBlock> observation;
+    if (playing) {
+        const auto subscription = m_subscription.load(std::memory_order_acquire);
+        if (subscription & 1) {
+            observation.emplace();
+            observation->subscription = subscription;
+            observation->stream = m_observationStream.load(std::memory_order_acquire);
+            observation->dsp.rack = m_lastObservedRack;
+        }
+    }
     float peakReduction = 0;
     while (output.size() >= 2) {
         const auto frames = std::min(output.size() / 2, BlockFrames);
@@ -100,7 +165,7 @@ bool PullAudioStream::pull(std::span<float> output) noexcept {
                 m_underruns.fetch_add(frames - valid, std::memory_order_relaxed);
             }
             if (valid) {
-                m_dsp.processBlock(block, 0, valid);
+                m_dsp.processBlock(block, 0, valid, observation ? &observation->dsp : nullptr);
                 peakReduction = std::max(peakReduction, m_dsp.gainReductionDb());
                 // Fade in audible samples after a disruptive seek/device reopen.
                 for (std::size_t i = 0; m_fadeIn && i < valid; ++i) {
@@ -122,11 +187,17 @@ bool PullAudioStream::pull(std::span<float> output) noexcept {
             }
         }
         std::fill(block.begin() + valid * 2, block.end(), 0.0f);
+        if (observation)
+            observation->levels.observe(block);
         ageDeviceQueue(valid, frames);
         output = output.subspan(block.size());
     }
     if (!output.empty())
         output.front() = 0;
+    if (observation && observation->levels.samples) {
+        m_lastObservedRack = observation->dsp.rack;
+        publishObservation(*observation);
+    }
     m_gainReduction.store(peakReduction, std::memory_order_relaxed);
     m_audible.store(m_played, std::memory_order_release);
     const bool justDrained = !wasDrained && m_tailSubmitted && m_played == m_submitted;

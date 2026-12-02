@@ -7,9 +7,11 @@
 #include "application/playback/audio_settings_service.h"
 #include "domain/playback/transition_policy.h"
 #include "ipc/serialization/audio_serialization.h"
+#include "ipc/audio_telemetry_publisher.h"
 #include "support/audio_backend.h"
 #include "support/store_fixture.h"
 #include <QFile>
+#include <QJsonArray>
 #include <QSignalSpy>
 #include <QSqlQuery>
 #include <QTemporaryDir>
@@ -90,7 +92,7 @@ class CallbackTestOutput final : public audio::IAudioOutputDevice {
     audio::OutputDeviceFormat open(const audio::OutputDeviceConfig &config, audio::OutputCallbacks callbacks) override {
         std::lock_guard lock(m_mutex);
         m_callbacks = callbacks;
-        return {config.sampleRate, config.sampleRate, 480, true};
+        return {config.sampleRate, config.sampleRate, 480, true, config.name, "virtual", config.exclusive};
     }
     bool start() override {
         std::lock_guard lock(m_mutex);
@@ -194,6 +196,199 @@ class TransitionAudio : public TestAudioBackend {
 class AudioPipelineTest : public QObject {
     Q_OBJECT
   private slots:
+    void nativeSignalPathMatchesPlayback() {
+        constexpr int rate = 48000;
+        QTemporaryDir dir;
+        const auto aligned = dir.filePath("aligned.wav"), mismatched = dir.filePath("mismatched.wav");
+        QVERIFY(wav(aligned, rate, std::vector<float>(rate * 2, .25f)));
+        QVERIFY(wav(mismatched, 44100, std::vector<float>(44100 * 2, .25f)));
+        auto device = std::make_unique<CallbackTestOutput>();
+        auto *output = device.get();
+        FFmpegPlaybackBackend backend(std::move(device), audio::OutputDeviceConfig{{}, "Virtual DAC", rate, true, true});
+        const auto flat = parseAudioSettings({{"equalizer", QJsonObject{{"enabled", true}, {"preset", "flat"}}}});
+        QVERIFY(flat);
+        backend.setEqualizer(flat.value().equalizer);
+        QTRY_VERIFY(backend.signalPath().dspActive()); // Visible even before a stream opens.
+        backend.setEqualizer({});
+        backend.setVolume(1);
+        backend.setSource(QUrl::fromLocalFile(aligned));
+        backend.play();
+        QTRY_VERIFY(backend.signalPath().resamplerBypassed);
+        const auto direct = backend.signalPath();
+        QVERIFY(!direct.dspActive() && direct.rack.limiterActive);
+        QCOMPARE(direct.limiterLookaheadFrames, 192);
+        QCOMPARE(direct.device, "Virtual DAC");
+        QCOMPARE(direct.outputMode, "exclusive");
+        QCOMPARE(direct.outputSampleRate, rate);
+        QCOMPARE(direct.routes.size(), 1);
+        QCOMPARE(direct.routes.front().decoded.codec, "pcm_f32le");
+        QCOMPARE(direct.routes.front().decoded.channels, 2);
+        QCOMPARE(direct.routes.front().decoded.bitDepth, 32);
+        QCOMPARE(direct.bitPerfectReasons(), QStringList{"limiter_enabled"});
+        auto candidate = direct;
+        candidate.rack.limiterActive = false;
+        QVERIFY(audioSignalPathJson(candidate).value("bit_perfect_candidate").toBool());
+
+        backend.setSignalTelemetryEnabled(true);
+        std::array<float, 512 * 2> block{};
+        QVERIFY(output->pull(block));
+        const auto sample = backend.takeSignalTelemetry();
+        QVERIFY(sample && sample->peak == .25f && !sample->dsp.rack.route);
+        QCOMPARE(backend.signalPath(), direct);
+
+        backend.setEqualizer(flat.value().equalizer);
+        QTRY_VERIFY(backend.signalPath().dspActive());
+        auto path = audioSignalPathJson(backend.signalPath());
+        QVERIFY(path.value("dspActive").toBool() && path.value("resampler_bypassed").toBool());
+        QCOMPARE(path.value("rack").toObject().value("order").toArray(), QJsonArray{"equalizer"});
+        QVERIFY(path.value("bit_perfect_reasons").toArray().contains("dsp_active"));
+        backend.setSignalTelemetryEnabled(false);
+
+        backend.setSource(QUrl::fromLocalFile(mismatched));
+        backend.play();
+        QTRY_VERIFY(backend.signalPath().outputSampleRate == rate && !backend.signalPath().resamplerBypassed);
+        path = audioSignalPathJson(backend.signalPath());
+        QVERIFY(!path.value("bit_perfect_candidate").toBool());
+        QVERIFY(path.value("bit_perfect_reasons").toArray().contains("sample_rate_mismatch"));
+        QCOMPARE(backend.signalPath().routes.front().decoded.sampleRate, 44100);
+    }
+
+    void nativeSignalPathReportsBothReplayGainRoutesDuringCrossfade() {
+        constexpr int rate = 48000;
+        QTemporaryDir dir;
+        const auto first = QUrl::fromLocalFile(dir.filePath("outgoing.wav"));
+        const auto second = QUrl::fromLocalFile(dir.filePath("incoming.wav"));
+        QVERIFY(wav(first.toLocalFile(), rate, std::vector<float>(rate * 2, .2f)));
+        QVERIFY(wav(second.toLocalFile(), rate, std::vector<float>(rate * 2, .2f)));
+        auto device = std::make_unique<CallbackTestOutput>();
+        auto *output = device.get();
+        FFmpegPlaybackBackend backend(std::move(device), audio::OutputDeviceConfig{{}, {}, rate, true});
+        QSignalSpy ready(&backend, &IPlaybackBackend::nextReady);
+        backend.setReplayGain({"track", 1});
+        backend.setSource(first);
+        backend.preloadNext({second, 87, TransitionStrategy::Crossfade, .25});
+        QTRY_COMPARE(ready.count(), 1);
+        ReplayGainData outgoing;
+        outgoing.trackGainDb = -7;
+        outgoing.trackSource = "analysis";
+        ReplayGainData incoming;
+        incoming.trackGainDb = 5;
+        incoming.trackPeak = 1;
+        incoming.trackSource = "analysis";
+        backend.updateReplayGainData(first, outgoing);
+        backend.updateReplayGainData(second, incoming);
+        backend.authorizeTransition(87);
+        backend.finishAfterCurrent();
+        backend.play();
+        QTRY_COMPARE(output->generation(), 1);
+
+        std::array<float, 480 * 2> block{};
+        for (int i = 0; i < 150 && !backend.signalPath().mixing; ++i) {
+            QVERIFY(output->pull(block));
+            QTest::qWait(3);
+        }
+        const auto mixed = backend.signalPath();
+        QVERIFY(mixed.mixing && !mixed.resamplerBypassed);
+        QCOMPARE(mixed.replayGainMode, "track");
+        QCOMPARE(mixed.routes.size(), 2);
+        QCOMPARE(mixed.routes[0].role, "outgoing");
+        QCOMPARE(mixed.routes[0].replayGain.gainDb, -6);
+        QCOMPARE(mixed.routes[1].role, "incoming");
+        QCOMPARE(mixed.routes[1].replayGain.gainDb, 0);
+        QVERIFY(mixed.routes[1].replayGain.peakLimited);
+        QVERIFY(mixed.bitPerfectReasons().contains("crossfade"));
+        for (int i = 0; i < 50 && backend.signalPath().mixing; ++i) {
+            QVERIFY(output->pull(block));
+            QTest::qWait(3);
+        }
+        QTRY_VERIFY(backend.signalPath().resamplerBypassed);
+        QCOMPARE(backend.signalPath().routes.size(), 1);
+        QCOMPARE(backend.signalPath().routes[0].role, "current");
+    }
+
+    void audioTelemetryIsRateLimitedAndScopedToSubscriber() {
+        constexpr int rate = 48000;
+        QTemporaryDir dir;
+        const auto path = dir.filePath("loud.wav");
+        QVERIFY(wav(path, rate, std::vector<float>(rate * 4, 2.f)));
+        auto device = std::make_unique<CallbackTestOutput>();
+        auto *output = device.get();
+        FFmpegPlaybackBackend backend(std::move(device), audio::OutputDeviceConfig{{}, {}, rate, true});
+        IpcRouter router;
+        AudioTelemetryPublisher publisher(router, backend);
+        QObject hiddenPanel;
+        auto secondClient = std::make_unique<QObject>();
+        QList<QJsonObject> firstEvents, secondEvents;
+        const IpcRouter::Peer first{&hiddenPanel, [&](auto event) { firstEvents.append(std::move(event)); }};
+        const IpcRouter::Peer second{secondClient.get(), [&](auto event) { secondEvents.append(std::move(event)); }};
+        const auto subscribe = [&](const IpcRouter::Peer &peer, QJsonValue enabled) {
+            QJsonObject reply;
+            router.dispatch({{"id", 71}, {"method", "player.subscribe_audio_telemetry"},
+                             {"params", QJsonObject{{"enabled", enabled}}}},
+                            [&](auto response) { reply = response; }, peer);
+            return reply;
+        };
+        QCOMPARE(subscribe(first, "true").value("status").toString(), "error");
+        QCOMPARE(subscribe({}, true).value("status").toString(), "error");
+
+        audio::EffectsRackSettings rack;
+        rack.effects.compressor = {true, -24, 2, .1, 100, 0, 6, .25};
+        backend.setEffectsRack(rack);
+        backend.setVolume(1);
+        backend.setSource(QUrl::fromLocalFile(path));
+        backend.play();
+        QTRY_COMPARE(output->generation(), 1);
+        std::array<float, 480 * 2> block{};
+        QTimer simulateDevice;
+        connect(&simulateDevice, &QTimer::timeout, this, [&] { output->pull(block); });
+        simulateDevice.start(10);
+        QTest::qWait(50);
+        QVERIFY(!backend.takeSignalTelemetry());
+        QVERIFY(firstEvents.isEmpty() && secondEvents.isEmpty());
+
+        const auto response = subscribe(first, true);
+        QCOMPARE(response.value("id").toInt(), 71);
+        QCOMPARE(response.value("status").toString(), "ok");
+        QCOMPARE(subscribe(first, true).value("status").toString(), "ok");
+        QTRY_VERIFY(firstEvents.size() >= 2);
+        QVERIFY(secondEvents.isEmpty());
+        const auto event = firstEvents.back();
+        QCOMPARE(event.value("event").toString(), "player.audio_telemetry");
+        const auto meters = event.value("audio_telemetry").toObject();
+        const auto observedRack = meters.value("rack").toObject();
+        const auto compressor = observedRack.value("modules").toObject().value("compressor").toObject();
+        const auto limiter = observedRack.value("limiter").toObject();
+        QVERIFY(compressor.value("active").toBool() && compressor.value("clippingRisk").toBool());
+        QVERIFY(compressor.value("gainReductionDb").toDouble() > 10);
+        QVERIFY(limiter.value("engaged").toBool() && limiter.value("gainReductionDb").toDouble() > 1);
+        QVERIFY(meters.value("pre_limiter_overload").toBool() && !meters.value("clipped").toBool());
+        QVERIFY(meters.value("peak").toDouble() < 1 && meters.value("rms").toDouble() > 0);
+
+        QCOMPARE(subscribe(second, true).value("status").toString(), "ok");
+        const auto earlier = secondEvents.size();
+        QTest::qWait(170);
+        const auto updates = secondEvents.size() - earlier;
+        QVERIFY(updates >= 1 && updates <= 5);
+        QCOMPARE(subscribe(first, false).value("status").toString(), "ok");
+        const auto firstCount = firstEvents.size(), secondCount = secondEvents.size();
+        QTRY_VERIFY(secondEvents.size() > secondCount);
+        QCOMPARE(firstEvents.size(), firstCount);
+        QCOMPARE(subscribe(second, false).value("status").toString(), "ok");
+        const auto unsubscribedCount = secondEvents.size();
+        QTest::qWait(90);
+        QCOMPARE(secondEvents.size(), unsubscribedCount);
+        QVERIFY(!backend.takeSignalTelemetry());
+
+        QCOMPARE(subscribe(second, true).value("status").toString(), "ok");
+        QTRY_VERIFY(secondEvents.size() > unsubscribedCount);
+        secondClient.reset(); // A dropped connection must also stop collection.
+        const auto lastCount = secondEvents.size();
+        QTest::qWait(90);
+        QCOMPARE(secondEvents.size(), lastCount);
+        QCOMPARE(firstEvents.size(), firstCount);
+        QVERIFY(!backend.takeSignalTelemetry());
+    }
+
     void nativeAdapterPullSeekSwitchAndDrain() {
         constexpr int rate = 48000;
         QTemporaryDir directory;

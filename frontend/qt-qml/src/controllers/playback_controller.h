@@ -1,5 +1,6 @@
 #pragma once
 #include "controllers/feature_controller.h"
+#include <QHash>
 #include <QUrl>
 /// Maintains the frontend's authoritative playback snapshot from backend events and replies.
 /// Events may omit fields, so absence preserves state while an explicit zero still updates it.
@@ -19,6 +20,7 @@ class PlaybackController final : public FeatureController {
     Q_PROPERTY(double playbackRate READ playbackRate NOTIFY playbackRateChanged)
     Q_PROPERTY(bool playbackRateSupported READ playbackRateSupported NOTIFY playbackRateSupportedChanged)
     Q_PROPERTY(QVariantMap audioSettings READ audioSettings NOTIFY audioSettingsChanged)
+    Q_PROPERTY(QVariantMap audioTelemetry READ audioTelemetry NOTIFY audioTelemetryChanged)
     Q_PROPERTY(QVariantMap song READ song NOTIFY songChanged)
     Q_PROPERTY(QVariantMap capabilities READ capabilities NOTIFY capabilitiesChanged)
   public:
@@ -34,6 +36,8 @@ class PlaybackController final : public FeatureController {
     double playbackRate() const { return m_playbackRate; }
     bool playbackRateSupported() const { return m_playbackRateSupported; }
     QVariantMap audioSettings() const { return m_audioSettings; }
+    QVariantMap audioTelemetry() const { return m_audioTelemetry; }
+    Q_INVOKABLE void setAudioTelemetryVisible(QObject *view, bool visible);
     QVariantMap song() const { return m_song; }
     QVariantMap capabilities() const { return m_capabilities; }
     /// Merge a partial event or complete status reply on the frontend thread.
@@ -84,6 +88,7 @@ class PlaybackController final : public FeatureController {
     void playbackRateSupportedChanged();
     void songChanged();
     void audioSettingsChanged();
+    void audioTelemetryChanged();
     void dspRackEditFinished(const QString &error);
     void equalizerEditFinished(int revision, const QString &error);
     void equalizerImportFinished(const QVariantMap &report, const QString &error);
@@ -92,6 +97,13 @@ class PlaybackController final : public FeatureController {
     void seeked(qint64 position, int queueId);
 
   private:
+    void syncAudioTelemetry();
+    void applyAudioTelemetry(QVariantMap telemetry);
+
+    QHash<QObject *, QMetaObject::Connection> m_telemetryViews;
+    QVariantMap m_audioTelemetry;
+    quint64 m_telemetryRequest = 0;
+    bool m_acceptAudioTelemetry = false;
     QString m_playbackMode = "sequential";
     QVariantList m_shuffleStrategies{{QVariantMap{{"id", "shuffle_bag"}, {"name", "Shuffle bag"}}}};
     QString m_shuffleStrategy = "shuffle_bag", m_effectiveShuffleStrategy = "shuffle_bag";

@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -28,7 +29,12 @@ class PullAudioStream final {
     bool publish(const RackSettings &settings) noexcept {
         return settings.limiterEnabled == m_limiterEnabled && m_dsp.publish(settings);
     }
-    void setPlaying(bool playing) noexcept { m_playing.store(playing, std::memory_order_release); }
+    void setPlaying(bool playing) noexcept;
+    // One subscriber-side thread enables and drains observations. Device callbacks
+    // never wait for it, and a fresh subscription cannot read an earlier session.
+    void setTelemetryEnabled(bool enabled) noexcept;
+    std::optional<SignalTelemetry> takeTelemetry() noexcept;
+    RackStatus configuredRack() const noexcept { return m_dsp.configuredRack(); }
     void setVolume(float volume) noexcept { m_volume.store(volume, std::memory_order_relaxed); }
     void setCapture(bool capture) noexcept { m_capture.store(capture, std::memory_order_relaxed); }
     std::size_t write(std::span<const float> samples, std::uint64_t generation) noexcept;
@@ -48,6 +54,13 @@ class PullAudioStream final {
     bool pull(std::span<float> output) noexcept;
 
   private:
+    struct ObservationBlock {
+        DspObservation dsp;
+        LevelStats levels;
+        std::uint64_t subscription = 0, stream = 0;
+    };
+
+    void publishObservation(const ObservationBlock &block) noexcept;
     void capture(std::span<const float> samples, std::size_t frames) noexcept;
     void ageDeviceQueue(std::size_t valid, std::size_t total) noexcept;
 
@@ -63,6 +76,12 @@ class PullAudioStream final {
     std::atomic<float> m_volume{1}, m_gainReduction{0};
     std::atomic<std::uint64_t> m_audible{0}, m_underruns{0}, m_captureRead{0}, m_captureWrite{0};
     std::array<CaptureBlock, 64> m_captureQueue{};
+    // Single producer (device) and single consumer (IPC owner). Stream and
+    // subscription revisions discard stale blocks without resetting live indices.
+    std::array<ObservationBlock, 128> m_observations{};
+    RackStatus m_lastObservedRack;
+    std::atomic<std::uint64_t> m_observationRead{0}, m_observationWrite{0};
+    std::atomic<std::uint64_t> m_subscription{0}, m_observationStream{0};
 };
 
 } // namespace nekotune::audio

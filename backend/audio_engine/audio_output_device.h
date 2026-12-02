@@ -20,6 +20,8 @@ struct OutputDeviceFormat {
     int deviceSampleRate = 0;
     std::size_t latencyFrames = 0; // device queue, in callback-rate frames
     bool stereoDevice = false;
+    std::string deviceName, driver;
+    bool exclusive = false;
 };
 
 struct OutputCallbacks {

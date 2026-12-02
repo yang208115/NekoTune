@@ -162,7 +162,6 @@ class PcmOutputWorker final : public QObject {
         renderer.reset();
         loaded.reset();
         nextDecoder.reset();
-        reportBypass(false);
         for (const auto &url : sources)
             if (url != keep)
                 post([url](auto &backend) { emit backend.sourceReleased(url); }, false);
@@ -180,6 +179,7 @@ class PcmOutputWorker final : public QObject {
         started = false;
         waitingForReadyAck = false;
         audibleInfo = {};
+        outgoingInfo.reset();
         mixing = false;
         failed = false;
         deferred.reset();
@@ -226,14 +226,48 @@ class PcmOutputWorker final : public QObject {
             }
         }, false);
     }
-    void reportBypass(bool bypass) {
-        if (reportedBypass == bypass)
+    void reportPath() {
+        AudioSignalPath path;
+        path.supported = true;
+        path.replayGainMode = replayGain.mode;
+        path.volume = volume;
+        path.mixing = mixing;
+        const auto appendRoute = [&](const DecodedAudioInfo &info, const QString &role) {
+            path.routes.append({role, {info.codec, info.sampleRate, info.channels, info.bitDepth, info.stereoLayout},
+                                resolveReplayGain(replayGain, info.replayGain)});
+        };
+        if (outgoingInfo)
+            appendRoute(*outgoingInfo, QStringLiteral("outgoing"));
+        if (audibleInfo.ready)
+            appendRoute(audibleInfo, mixing ? QStringLiteral("incoming") : QStringLiteral("current"));
+        if (outputOpen) {
+            path.rack = callback.stream.configuredRack();
+            path.limiterLookaheadFrames = int(callback.stream.dspLatency());
+            path.device = QString::fromStdString(outputFormat.deviceName.empty() ? selection->name : outputFormat.deviceName);
+            path.driver = QString::fromStdString(outputFormat.driver);
+            path.outputMode = outputFormat.exclusive ? QStringLiteral("exclusive") : QStringLiteral("shared");
+            path.outputSampleRate = outputFormat.deviceSampleRate;
+            path.callbackSampleRate = outputFormat.sampleRate;
+            path.stereoOutput = outputFormat.stereoDevice;
+            path.resamplerBypassed = audio::canBypassResampler(
+                audibleInfo.sampleRate, path.outputSampleRate,
+                audibleInfo.stereoLayout && path.stereoOutput && rate == path.outputSampleRate, mixing);
+        } else {
+            path.rack.route = playbackRackSettings(equalizer, effectsRack).activeRoute().value_or(0);
+        }
+        if (reportedPathEpoch == epoch && reportedPath == path)
             return;
-        reportedBypass = bypass;
-        post([bypass](auto &backend) {
-            backend.m_resamplerBypassed = bypass;
-            emit backend.resamplerBypassChanged();
-        }, false);
+        reportedPath = path;
+        reportedPathEpoch = epoch;
+        post([path = std::move(path)](auto &backend) {
+            if (backend.m_signalPath == path)
+                return;
+            const bool bypassChanged = backend.m_signalPath.resamplerBypassed != path.resamplerBypassed;
+            backend.m_signalPath = path;
+            if (bypassChanged)
+                emit backend.resamplerBypassChanged();
+            emit backend.signalPathChanged();
+        });
     }
     void selectDevice(const QAudioDevice &value, quint64 revision) {
         deviceRevision = revision;
@@ -332,28 +366,33 @@ class PcmOutputWorker final : public QObject {
             post([](auto &backend) { emit backend.stateChanged(PlayerState::Playing); });
         }
         owner->m_capture->advance(consumed, rate, 1, position());
-        for (auto &event : clock.advance(consumed, drained)) {
+        const auto events = clock.advance(consumed, drained);
+        for (const auto &event : events) {
             if (event.token) {
                 const auto outgoingPosition = publicBaseMs + std::max<qint64>(0, event.frame - publicStart) * 1000 / rate;
                 post([outgoingPosition](auto &backend) {
                     backend.m_position = outgoingPosition;
                     emit backend.positionChanged(outgoingPosition);
                 });
+                if (event.mixing) {
+                    outgoingInfo = audibleInfo;
+                    outgoingSource = publicSource;
+                }
                 audibleInfo = event.info;
                 mixing = event.mixing;
                 publicSource = event.source;
                 publicBaseMs = 0;
                 publicStart = event.frame;
                 loaded = nextDecoder;
-                if (loaded) event.info.replayGain = loaded->info().replayGain;
+                if (loaded) audibleInfo.replayGain = loaded->info().replayGain;
                 nextDecoder.reset();
                 nextRequest = {};
                 authorizedToken = 0;
                 reportedNext = false;
-                post([event](auto &backend) {
+                post([event, gain = audibleInfo.replayGain](auto &backend) {
                     backend.m_source = event.source;
                     backend.m_metadata = event.info.metadata;
-                    backend.m_replayGainData = event.info.replayGain;
+                    backend.m_replayGainData = gain;
                     backend.m_duration = event.info.durationMs;
                     backend.m_seekable = event.info.seekable;
                     backend.m_position = 0;
@@ -366,6 +405,7 @@ class PcmOutputWorker final : public QObject {
             }
             if (!event.releasedSource.isEmpty()) {
                 mixing = false;
+                outgoingInfo.reset();
                 const auto url = event.releasedSource;
                 sources.erase(std::remove(sources.begin(), sources.end(), url), sources.end());
                 post([url](auto &backend) { emit backend.sourceReleased(url); }, false);
@@ -373,7 +413,6 @@ class PcmOutputWorker final : public QObject {
             if (event.ended) {
                 playing = false;
                 closeOutput();
-                reportBypass(false);
                 post([value = position()](auto &backend) {
                     backend.m_position = value;
                     emit backend.positionChanged(value);
@@ -381,9 +420,8 @@ class PcmOutputWorker final : public QObject {
                 });
             }
         }
-        if (outputOpen)
-            reportBypass(audio::canBypassResampler(audibleInfo.sampleRate, outputFormat.deviceSampleRate,
-                audibleInfo.stereoLayout && outputFormat.stereoDevice && rate == outputFormat.deviceSampleRate, mixing));
+        if (!events.empty())
+            reportPath();
         if (seeking && loaded && (clock.mediaFrame(consumed) > 0 || !playing) && reportedReady &&
             (loaded->info().decodedFrames > 0 || loaded->info().eof)) {
             seeking = false;
@@ -427,6 +465,7 @@ class PcmOutputWorker final : public QObject {
         callback.stream.setVolume(float(volume));
         callback.stream.setPlaying(playing);
         clock.reset(qint64(callback.stream.dspLatency()));
+        reportPath();
         return true;
     }
     void publishRack() {
@@ -445,7 +484,7 @@ class PcmOutputWorker final : public QObject {
         playing = false;
         failed = true;
         closeOutput();
-        reportBypass(false);
+        reportPath();
         post([message, revision = deviceRevision](auto &backend) {
             if (backend.m_deviceRevision != revision)
                 return;
@@ -470,7 +509,7 @@ class PcmOutputWorker final : public QObject {
             failed = true;
             playing = false;
             closeOutput();
-            reportBypass(false);
+            reportPath();
             post([info, eligible = clock.mediaFrame(consumed) == 0 && info.fallbackEligible](auto &backend) {
                 emit backend.decoderFailure(info.error, eligible);
             });
@@ -480,6 +519,7 @@ class PcmOutputWorker final : public QObject {
             reportedReady = true;
             waitingForReadyAck = true;
             audibleInfo = info;
+            reportPath();
             post([info, decoder = std::weak_ptr(loaded)](auto &backend) {
                 backend.m_metadata = info.metadata;
                 backend.m_replayGainData = info.replayGain;
@@ -586,10 +626,13 @@ class PcmOutputWorker final : public QObject {
     double volume = .8;
     bool playing = false, seeking = false, reportedReady = false, reportedNext = false, reportedNextFailure = false,
          started = false, failed = false, waitingForReadyAck = false, outputOpen = false, outputStarted = false,
-         mixing = false, reportedBypass = false, finishRequested = false;
-    QUrl publicSource;
+         mixing = false, finishRequested = false;
+    QUrl publicSource, outgoingSource;
     qint64 publicBaseMs = 0, publicStart = 0, consumed = 0, lastPositionNotification = -1;
     DecodedAudioInfo audibleInfo;
+    std::optional<DecodedAudioInfo> outgoingInfo;
+    AudioSignalPath reportedPath;
+    quint64 reportedPathEpoch = 0;
     EqualizerSettings equalizer;
     audio::EffectsRackSettings effectsRack;
     ReplayGainSettings replayGain;
@@ -606,6 +649,7 @@ FFmpegPlaybackBackend::FFmpegPlaybackBackend()
 FFmpegPlaybackBackend::FFmpegPlaybackBackend(std::unique_ptr<audio::IAudioOutputDevice> output,
                                              std::optional<audio::OutputDeviceConfig> selection)
     : m_capture(std::make_shared<PcmCaptureBuffer>()), m_injectedOutputAvailable(selection.has_value()) {
+    m_signalPath.supported = true;
     m_worker = new PcmOutputWorker(this, std::move(output), std::move(selection));
     m_worker->moveToThread(&m_thread);
     m_thread.setObjectName("PCM audio output");
@@ -636,6 +680,7 @@ void FFmpegPlaybackBackend::dispatch(std::function<void(PcmOutputWorker &)> oper
     QMetaObject::invokeMethod(
         m_worker, [worker = m_worker, operation = std::move(operation)] {
             operation(*worker);
+            worker->reportPath();
             worker->tick();
         }, Qt::QueuedConnection);
 }
@@ -761,6 +806,12 @@ void FFmpegPlaybackBackend::setEffectsRack(const audio::EffectsRackSettings &set
 float FFmpegPlaybackBackend::gainReductionDb() const {
     return m_worker->callback.stream.gainReductionDb();
 }
+void FFmpegPlaybackBackend::setSignalTelemetryEnabled(bool enabled) {
+    m_worker->callback.stream.setTelemetryEnabled(enabled);
+}
+std::optional<audio::SignalTelemetry> FFmpegPlaybackBackend::takeSignalTelemetry() {
+    return m_worker->callback.stream.takeTelemetry();
+}
 void FFmpegPlaybackBackend::setReplayGain(const ReplayGainSettings &settings) {
     dispatch([settings](auto &worker) {
         worker.replayGain = settings;
@@ -774,6 +825,10 @@ void FFmpegPlaybackBackend::updateReplayGainData(const QUrl &source, const Repla
     }
     dispatch([source, data](auto &worker) {
         if (worker.renderer) worker.renderer->updateReplayGainData(source, data);
+        if (worker.publicSource == source)
+            worker.audibleInfo.replayGain = replaceReplayGainAnalysis(worker.audibleInfo.replayGain, data);
+        if (worker.outgoingInfo && worker.outgoingSource == source)
+            worker.outgoingInfo->replayGain = replaceReplayGainAnalysis(worker.outgoingInfo->replayGain, data);
     });
 }
 } // namespace nekotune

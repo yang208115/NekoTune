@@ -1,6 +1,7 @@
 #include "ipc/serialization/audio_serialization.h"
 #include "audio/eq_json.h"
 #include <QJsonArray>
+#include <cmath>
 #include <type_traits>
 namespace nekotune {
 namespace {
@@ -16,6 +17,31 @@ std::optional<audio::EqPreset> parsePreset(const QJsonObject &json) {
 // The order is the persisted permutation of stable IDs, independent of the
 // implementation's slot numbers.
 constexpr std::array EffectIds{"equalizer", "compressor", "crossfeed", "stereo_field", "channel_matrix"};
+
+QString effectId(unsigned slot) {
+    const auto found = std::find(audio::BuiltinEffectOrder.begin(), audio::BuiltinEffectOrder.end(),
+                                 static_cast<audio::RackEffect>(slot));
+    if (found != audio::BuiltinEffectOrder.end())
+        return QString::fromLatin1(EffectIds[std::size_t(found - audio::BuiltinEffectOrder.begin())]);
+    return QStringLiteral("effect_%1").arg(slot);
+}
+
+QJsonObject rackStatusJson(const audio::RackStatus &rack) {
+    QJsonArray order;
+    QJsonObject modules;
+    for (const auto id : EffectIds)
+        modules.insert(id, QJsonObject{{"active", false}, {"clippingRisk", false}});
+    for (auto route = rack.route; route; route >>= 4) {
+        const unsigned slot = unsigned(route & 15) - 1;
+        const auto id = effectId(slot);
+        order.append(id);
+        modules.insert(id, QJsonObject{{"active", true}, {"clippingRisk", bool(rack.clippingRiskMask & (1u << slot))}});
+    }
+    return {{"order", order}, {"modules", modules}, {"clippingRisk", rack.clippingRiskMask != 0},
+            {"headroom", QJsonObject{{"active", rack.headroomGain < 1}, {"clippingRisk", false},
+                                     {"gain_db", 20 * std::log10(rack.headroomGain)}}},
+            {"limiter", QJsonObject{{"active", rack.limiterActive}, {"clippingRisk", false}}}};
+}
 
 template <class Settings, class Visitor>
 void effectFields(Settings &settings, Visitor visit) {
@@ -118,6 +144,51 @@ bool readEffects(const QJsonValue &value, audio::EffectsRackSettings &rack) {
            readEffect(json, "stereo_field", rack.effects.stereoField) && readEffect(json, "channel_matrix", rack.effects.channelMatrix);
 }
 } // namespace
+
+QJsonObject audioSignalPathJson(const AudioSignalPath &path) {
+    QJsonArray routes;
+    for (const auto &route : path.routes) {
+        const auto &format = route.decoded;
+        routes.append(QJsonObject{{"role", route.role},
+                                  {"decode", QJsonObject{{"format", format.codec}, {"sample_rate", format.sampleRate},
+                                                         {"channels", format.channels}, {"bit_depth", format.bitDepth}}},
+                                  {"replay_gain", QJsonObject{{"mode", path.replayGainMode}, {"gain_db", route.replayGain.gainDb},
+                                                              {"source", route.replayGain.source},
+                                                              {"peak_limited", route.replayGain.peakLimited}}}});
+    }
+    QJsonArray reasons;
+    for (const auto &reason : path.bitPerfectReasons())
+        reasons.append(reason);
+    return {{"supported", path.supported}, {"routes", routes}, {"mixing", path.mixing},
+            {"resampler_bypassed", path.resamplerBypassed}, {"dspActive", path.dspActive()},
+            {"rack", rackStatusJson(path.rack)}, {"limiter_lookahead_frames", path.limiterLookaheadFrames},
+            {"output", QJsonObject{{"device", path.device}, {"driver", path.driver}, {"mode", path.outputMode},
+                                   {"sample_rate", path.outputSampleRate}, {"callback_sample_rate", path.callbackSampleRate},
+                                   {"volume", path.volume}}},
+            {"bit_perfect_candidate", reasons.isEmpty()}, {"bit_perfect_reasons", reasons}};
+}
+
+QJsonObject audioTelemetryJson(const std::optional<audio::SignalTelemetry> &telemetry) {
+    if (!telemetry)
+        return {{"available", false}};
+    const auto &dsp = telemetry->dsp;
+    auto rack = rackStatusJson(dsp.rack);
+    auto modules = rack.value("modules").toObject();
+    auto compressor = modules.value("compressor").toObject();
+    compressor.insert("gainReductionDb", dsp.compressorGainReductionDb);
+    modules.insert("compressor", compressor);
+    rack.insert("modules", modules);
+    auto headroom = rack.value("headroom").toObject();
+    headroom.insert("engaged", dsp.headroomEngaged);
+    rack.insert("headroom", headroom);
+    auto limiter = rack.value("limiter").toObject();
+    limiter.insert("engaged", dsp.limiterGainReductionDb > 0);
+    limiter.insert("gainReductionDb", dsp.limiterGainReductionDb);
+    rack.insert("limiter", limiter);
+    return {{"available", true}, {"peak", telemetry->peak}, {"rms", telemetry->rms}, {"clipped", telemetry->clipped},
+            {"pre_limiter_overload", dsp.preLimiterOverload}, {"clippingRisk", dsp.rack.clippingRiskMask != 0 ||
+                dsp.preLimiterOverload || telemetry->clipped}, {"rack", rack}};
+}
 
 QJsonObject audioSettingsJson(const AudioSettings &settings) {
     QJsonArray gains;

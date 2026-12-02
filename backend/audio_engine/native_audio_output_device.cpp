@@ -182,7 +182,8 @@ class NativeAudioOutputDevice final : public IAudioOutputDevice {
         const auto latency = (queued * m_device.sampleRate + std::max(rate, 1u) - 1) / std::max(rate, 1u);
         return {int(m_device.sampleRate), int(rate), std::size_t(latency),
                 playback.internalChannels == 2 && playback.internalChannelMap[0] == MA_CHANNEL_FRONT_LEFT &&
-                    playback.internalChannelMap[1] == MA_CHANNEL_FRONT_RIGHT};
+                    playback.internalChannelMap[1] == MA_CHANNEL_FRONT_RIGHT,
+                playback.name, ma_get_backend_name(m_context.backend), playback.shareMode == ma_share_mode_exclusive};
     }
 
     ma_context m_context{};

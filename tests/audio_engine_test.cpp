@@ -57,8 +57,14 @@ void disabledRackPreservesEveryBit() {
         check(std::bit_cast<std::uint32_t>(pcm[i]) == std::bit_cast<std::uint32_t>(dry[i]), "dry sample changed");
 
     RackSettings settings;
-    settings.enabledEffects = EqualizerEffect; // Flat is an enabled effect.
     settings.meterEnabled = true;
+    check(chain.publish(settings), "subscribe to the read-only rear meter");
+    chain.processBlock(pcm, 0, pcm.size() / 2);
+    check(!chain.isActive() && !chain.configuredRack().route && pcm == dry, "observing does not activate DSP");
+    check(chain.peakLevel() == 1.5f && std::abs(chain.rmsLevel() - 1.5f / std::numbers::sqrt2) < 1e-6,
+          "peak and RMS measure the unchanged signal");
+
+    settings.enabledEffects = EqualizerEffect; // Flat is an enabled effect.
     check(chain.publish(settings), "publish Flat");
     chain.reset();
     render(chain, pcm, 2);
@@ -392,7 +398,10 @@ void limiterProtectsInterSamplePeaks() {
     auto pcm = stereoTone(Rate / 2, Rate / 4, 1.2, std::numbers::pi / 4);
     const auto before = pcm;
     check(std::ranges::all_of(before, [](float x) { return std::abs(x) < 1; }), "input has no clipped samples");
-    render(chain, pcm, 2);
+    DspObservation observation;
+    chain.processBlock(pcm, 0, pcm.size() / 2, &observation);
+    check(observation.rack.limiterActive && observation.limiterGainReductionDb > 2 && !observation.preLimiterOverload,
+          "limiter reports intervention even when only true peaks cross the ceiling");
     const auto mid = pcm.size() / 2;
     check(std::abs(pcm[mid]) * std::numbers::sqrt2 < .97, "inter-sample peak was not attenuated");
     check(std::abs(pcm[mid]) > .55, "limiter did not collapse signal amplitude");
@@ -775,6 +784,61 @@ void pullPlaybackClockAndDrain() {
     device.close();
 }
 
+void pullSignalTelemetryObservesOutputAndClearsOnUnsubscribe() {
+    PullAudioStream stream;
+    std::array<float, 8> pcm{1.5f, -.5f, -.5f, .5f, .5f, .5f, -1.f, 1.f};
+    std::array<float, 8> output{};
+    check(stream.prepare(Rate, 16, 0, 1, {}), "prepare the dry output");
+    stream.setPlaying(true);
+    const auto pull = [&] {
+        check(stream.write(pcm, 1) == 4 && stream.pull(output), "render the test PCM");
+    };
+    pull();
+    check(!stream.takeTelemetry() && output == pcm, "no sampling without a subscriber");
+
+    stream.setTelemetryEnabled(true);
+    pull();
+    const auto overload = stream.takeTelemetry();
+    check(overload && overload->peak == 1.5f && overload->clipped && overload->dsp.preLimiterOverload &&
+          !overload->dsp.rack.route && output == pcm, "dry output and full-scale overload are reported unchanged");
+    check(std::abs(overload->rms - std::sqrt(5.5 / 8)) < 1e-6, "RMS includes both channels");
+    stream.setVolume(.5);
+    pull();
+    const auto attenuated = stream.takeTelemetry();
+    check(attenuated && attenuated->peak == .75f && !attenuated->clipped && attenuated->dsp.preLimiterOverload,
+          "output meter sees volume while upstream risk remains visible");
+
+    pull();
+    stream.setTelemetryEnabled(false);
+    pull();
+    check(!stream.takeTelemetry(), "unsubscribe discards pending stats and stops sampling");
+    stream.setTelemetryEnabled(true);
+    check(!stream.takeTelemetry(), "a new subscriber receives no old samples");
+    pull();
+    stream.setPlaying(false);
+    check(!stream.takeTelemetry(), "pause clears levels before another callback");
+}
+
+void protectionAndCompressorTelemetry() {
+    DspChain chain;
+    chain.prepare(Rate, Block, 2);
+    RackSettings settings;
+    settings.enabledEffects = EqualizerEffect;
+    settings.gainsDb[5] = 6;
+    settings.effects.compressor = {true, -24, 2, .1, 100, 0, 6, .25};
+    settings.limiterEnabled = true;
+    check(chain.publish(settings), "publish EQ, compression and limiting");
+    auto pcm = stereoTone(Rate / 4, 1000, 3);
+    DspObservation observation;
+    chain.processBlock(pcm, 0, pcm.size() / 2, &observation);
+    check(observation.rack == chain.configuredRack(), "rendered and configured order, risk and rear stages agree");
+    const auto expectedRisk = EqualizerEffect | effectBit(RackEffect::Compressor);
+    check(observation.rack.clippingRiskMask == expectedRisk, "risk reported per boosting module");
+    check(observation.headroomEngaged && observation.rack.headroomGain < 1, "headroom attenuation is reported");
+    check(observation.compressorGainReductionDb > 10 && observation.limiterGainReductionDb > 1,
+          "compressor and limiter report independent gain reduction");
+}
+
 void pullSeekResetsLimiterAndCapture() {
     PullAudioStream stream;
     RackSettings settings;
@@ -880,6 +944,8 @@ int main() {
         ringConcurrentBlockTransfer();
         ringConcurrentGenerationChanges();
         pullPlaybackClockAndDrain();
+        pullSignalTelemetryObservesOutputAndClearsOnUnsubscribe();
+        protectionAndCompressorTelemetry();
         pullSeekResetsLimiterAndCapture();
         directPathRequiresRateLayoutAndNoMix();
     } catch (const std::exception &error) {

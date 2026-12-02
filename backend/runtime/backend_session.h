@@ -15,6 +15,7 @@
 #include "infrastructure/lyrics/sidecar_store.h"
 #include "ipc/api/api_context.h"
 #include "ipc/ipc_server.h"
+#include "ipc/audio_telemetry_publisher.h"
 #include "runtime/library_maintenance.h"
 #include "runtime/library_scanner.h"
 #include "storage/database_session.h"
@@ -75,6 +76,7 @@ class BackendSession final : public QObject {
     ApiContext m_api;
     IpcRouter m_router;
     LibraryScanner m_scanner;
+    AudioTelemetryPublisher m_telemetry;
     IpcServer m_server;
     PluginManager m_extensionBackend;
     AppearanceService m_appearance{m_extensionBackend.contributions(), AppPaths::extensionsDirectory() + "/appearance.json"};

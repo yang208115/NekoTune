@@ -222,6 +222,10 @@ void PcmDecoder::decode(qint64 seekMs) {
         std::lock_guard lock(m_mutex);
         m_info.sampleRate = codec->sample_rate;
         m_info.stereoLayout = stereoLayout;
+        m_info.codec = QString::fromLatin1(avcodec_get_name(codec->codec_id));
+        m_info.channels = codec->ch_layout.nb_channels;
+        m_info.bitDepth = codec->bits_per_raw_sample > 0 ? codec->bits_per_raw_sample
+                                                       : av_get_exact_bits_per_sample(codec->codec_id);
         m_info.replayGain = m_analysis ? replaceReplayGainAnalysis(gainData, *m_analysis) : gainData;
         m_info.durationMs = stream->duration != AV_NOPTS_VALUE
                                 ? av_rescale_q(stream->duration, stream->time_base, AVRational{1, 1000})

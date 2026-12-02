@@ -2,6 +2,7 @@
 
 #include "audio_engine/effect_settings.h"
 #include "audio_engine/equalizer.h"
+#include "audio_engine/signal_telemetry.h"
 
 #include <array>
 #include <cstddef>
@@ -42,6 +43,7 @@ struct RackSettings {
     std::array<double, EqualizerFrequencies.size()> gainsDb{};
     // An engaged span selects the parametric bank, even when empty.
     std::optional<std::span<const EqBand>> parametricBands;
+    std::optional<std::uint64_t> activeRoute(std::uint32_t available = ~0u) const noexcept;
 };
 
 class DspChain final : public IDspModule {
@@ -59,6 +61,10 @@ class DspChain final : public IDspModule {
     bool publish(const RackSettings &settings) noexcept;
     void processBlock(std::span<float> buffer, std::size_t startSample,
                       std::size_t numSamples) noexcept override;
+    void processBlock(std::span<float> buffer, std::size_t startSample,
+                      std::size_t numSamples, DspObservation *observation) noexcept;
+    // Control-thread snapshot of the last accepted configuration.
+    RackStatus configuredRack() const noexcept;
     bool isActive() const noexcept override;
     bool hasClippingRisk() const noexcept override;
     // Latency of the wet path installed by the render thread.
@@ -68,6 +74,7 @@ class DspChain final : public IDspModule {
 
     // Most recent block's peak, read from any thread. Metering leaves PCM intact.
     float peakLevel() const noexcept;
+    float rmsLevel() const noexcept;
     // Peak linked compression in the most recent block, before makeup and parallel mixing.
     float gainReductionDb() const noexcept;
     // Cumulative coefficient designs on the render thread, useful for profiling.

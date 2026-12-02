@@ -243,6 +243,20 @@ DSP 机架通过 `player.set_dsp_rack` 保存顺序或局部模块参数，响�
 
 `source` 为 `off`、`tag`、`analysis`、`missing` 或 `unavailable`。`gain_db` 为选定模式、预增益及峰值余量合成后的 ReplayGain 目标增益，不含 EQ／动态限幅。缺少对应数据时不套用预增益、不回退另一模式，返回 `missing` / `0`；Qt 返回 `unavailable` / `0`。分析 `completed` 为完成或已有数据跳过的文件数，`error` 为最近错误，取消及部分失败时可能小于 `total`。分析分组、−18 LUFS 目标、静音与缓存失效规则见 [音频引擎](audio-engine.md)。
 
+### 音频信号路径与电平遥测
+
+`audio_settings.signal_path` 随音频设置状态更新，Qt 兼容后端返回 `supported: false`。FFmpeg 快照包含：
+
+- `routes` 按淡出、淡入顺序列出 Crossfade 两路，普通播放只含 `current`。每路的 `decode` 报告源编解码格式、采样率、声道数和位深，未知位深为 0。`replay_gain` 报告模式及经预增益和峰值保护后实际用于平滑的增益目标，单位 dB。
+- `rack.order` 为启用模块的处理顺序，`rack.modules` 以稳定模块 ID 返回 `active` 和 `clippingRisk`。`rack.headroom` 和 `rack.limiter` 报告固定后级状态，`limiter_lookahead_frames` 为限幅器的前瞻帧数。流关闭时保留当前机架配置顺序。启用 Flat EQ 时 `dspActive` 为 true，订阅电平表不改变该值或 `resampler_bypassed`。
+- `output` 报告已打开设备的名称、驱动、共享／独占模式、设备采样率和回调采样率。`bit_perfect_candidate` 表示链路满足候选条件，`bit_perfect_reasons` 给出失效原因代码，例如 `sample_rate_mismatch`、`dsp_active`、`limiter_enabled`、`shared_output`。当前 FFmpeg 输出一直启用前瞻限幅，所以即使采样率转换已旁路，仍会报告 `limiter_enabled`。
+
+`player.subscribe_audio_telemetry` 接收 `{"enabled":true}` 或 `{"enabled":false}`，仅作用于发起请求的连接，可重复调用。断开连接自动取消订阅。订阅者每 40 ms 最多收到一次 `player.audio_telemetry` 事件，其 `audio_telemetry` 字段包含以下数据：
+
+- `peak` 与 `rms` 是两声道合计的线性电平，取限幅与音量之后、交给原生输出之前的 PCM。`pre_limiter_overload` 和 `clipped` 分别标记限幅前及输出 PCM 中超过满刻度的样本。
+- `rack` 报告已渲染机架的顺序和模块状态。压缩器与限幅器的 `gainReductionDb` 是事件窗口内的最大正值衰减量。压缩器取补偿增益及并联混合前的湿声包络。限幅器及余量的 `engaged` 表示该窗口实际发生了对应的衰减。
+- 暂停或停止后，`available: false` 清空上一轮显示。最后一个订阅者退订时停止采样和事件发送。
+
 ### `player.audio_outputs` / `player.set_audio_output`
 
 查询、设置响应和 `player.audio_outputs_changed` 事件共享设备快照：

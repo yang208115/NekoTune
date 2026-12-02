@@ -94,7 +94,11 @@ void IpcServer::readClient(QLocalSocket *client) {
         m_router.dispatch(document.object(), [this, guard](QJsonObject response) {
             if (guard)
                 send(guard, response);
-        });
+        }, {client, [this, guard](QJsonObject event) {
+            // A stalled reader can miss a meter update and recover on the next one.
+            if (guard && guard->bytesToWrite() < 16 * 1024)
+                send(guard, event);
+        }});
     }
 }
 
