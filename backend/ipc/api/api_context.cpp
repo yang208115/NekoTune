@@ -7,7 +7,6 @@ QJsonObject ApiContext::audioSettingsStatus() const {
     auto settings = audioSettingsJson(audioSettings->settings());
     const auto capabilities = audioSettings->capabilities();
     settings.insert("active_backend", audioSettings->activeBackend());
-    settings.insert("restart_required", audioSettings->restartRequired());
     settings.insert("gapless_supported", capabilities.gapless);
     settings.insert("crossfade_supported", capabilities.crossfade);
     settings.insert("equalizer_supported", capabilities.equalizer);

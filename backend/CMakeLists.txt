@@ -87,8 +87,6 @@ add_library(nekotune_infrastructure STATIC
     infrastructure/playback/pcm_renderer.cpp
     infrastructure/playback/pcm_dsp.cpp
     infrastructure/playback/ffmpeg_playback_backend.cpp
-    infrastructure/playback/playback_backend_supervisor.cpp
-    infrastructure/playback/qt_playback_backend.cpp
 )
 target_link_libraries(nekotune_infrastructure PUBLIC nekotune_domain nekotune_storage nekotune_paths nekotune_theme_resolution Qt6::Network Qt6::Gui Qt6::Multimedia)
 target_link_libraries(nekotune_infrastructure PRIVATE nekotune_audio_engine qt6keychain PkgConfig::FFMPEG Threads::Threads)

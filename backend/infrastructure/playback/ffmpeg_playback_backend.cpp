@@ -568,8 +568,8 @@ class PcmOutputWorker final : public QObject {
             playing = false;
             closeOutput();
             reportPath();
-            post([info, eligible = clock.mediaFrame(consumed) == 0 && info.fallbackEligible](auto &backend) {
-                emit backend.decoderFailure(info.error, eligible);
+            post([message = info.error](auto &backend) {
+                emit backend.failed(message);
             });
             return;
         }

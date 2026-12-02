@@ -116,11 +116,10 @@ void PcmDecoder::decode(qint64 seekMs) {
         av_packet_free(&packet);
         av_frame_free(&frame);
     };
-    auto fail = [&](int code, bool eligible = false) {
+    auto fail = [&](int code) {
         {
             std::lock_guard lock(m_mutex);
             m_info.error = avError(code);
-            m_info.fallbackEligible = eligible;
             m_info.eof = true;
         }
         if (m_wake)
@@ -145,20 +144,20 @@ void PcmDecoder::decode(qint64 seekMs) {
     int result = avformat_open_input(&format, filename.constData(), nullptr, &options);
     av_dict_free(&options);
     if (result < 0) {
-        fail(result, result == AVERROR_INVALIDDATA || result == AVERROR_DEMUXER_NOT_FOUND);
+        fail(result);
         cleanup();
         return;
     }
     result = avformat_find_stream_info(format, nullptr);
     if (result < 0) {
-        fail(result, result == AVERROR_INVALIDDATA);
+        fail(result);
         cleanup();
         return;
     }
     const AVCodec *implementation = nullptr;
     const int streamIndex = av_find_best_stream(format, AVMEDIA_TYPE_AUDIO, -1, -1, &implementation, 0);
     if (streamIndex < 0) {
-        fail(streamIndex, true);
+        fail(streamIndex);
         cleanup();
         return;
     }
@@ -176,12 +175,12 @@ void PcmDecoder::decode(qint64 seekMs) {
     if (result >= 0)
         result = avcodec_open2(codec, implementation, nullptr);
     if (result < 0) {
-        fail(result, true);
+        fail(result);
         cleanup();
         return;
     }
     if (codec->sample_rate <= 0 || codec->ch_layout.nb_channels <= 0) {
-        fail(AVERROR_INVALIDDATA, true);
+        fail(AVERROR_INVALIDDATA);
         cleanup();
         return;
     }
@@ -196,7 +195,7 @@ void PcmDecoder::decode(qint64 seekMs) {
         if (result >= 0)
             result = swr_init(converter);
         if (result < 0) {
-            fail(result, true);
+            fail(result);
             cleanup();
             return;
         }

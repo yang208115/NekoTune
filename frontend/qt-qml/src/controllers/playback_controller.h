@@ -58,7 +58,6 @@ class PlaybackController final : public FeatureController {
     Q_INVOKABLE void seek(double value) { send("player.seek", {{"position", value}}); }
     Q_INVOKABLE void setVolume(double value) { send("player.set_volume", {{"volume", value}}); }
     Q_INVOKABLE void setPlaybackRate(double value) { send("player.set_playback_rate", {{"rate", value}}); }
-    Q_INVOKABLE void setAudioBackend(const QString &backend) { send("player.set_audio_backend", {{"backend", backend}}); }
     Q_INVOKABLE void setCrossfade(double seconds) { send("player.set_transition", {{"crossfade_seconds", seconds}}); }
     Q_INVOKABLE void setConvolution(const QVariantMap &settings);
     Q_INVOKABLE void chooseConvolutionFile(const QUrl &file);

@@ -14,7 +14,6 @@ struct DecodedAudioInfo {
     bool seekable = false;
     bool ready = false;
     bool eof = false;
-    bool fallbackEligible = false;
     QString error;
     AudioMetadata metadata;
     ReplayGainData replayGain;

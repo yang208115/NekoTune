@@ -53,7 +53,7 @@ class IPlaybackBackend : public QObject {
     Q_OBJECT
   public:
     using QObject::QObject;
-    virtual QString backendName() const { return QStringLiteral("qt"); }
+    virtual QString backendName() const { return QStringLiteral("ffmpeg"); }
     virtual BackendCapabilities backendCapabilities() const { return {}; }
     virtual bool supportsPcmCapture() const { return false; }
     virtual void setPcmCaptureEnabled(bool) {}
@@ -106,7 +106,6 @@ class IPlaybackBackend : public QObject {
     void resamplerBypassChanged();
     void signalPathChanged();
     void replayGainChanged();
-    void decoderFailure(const QString &message, bool fallbackEligible);
     void nextReady(quint64 token);
     void nextFailed(quint64 token, const QString &message);
     void nextTrackStarted(quint64 token);

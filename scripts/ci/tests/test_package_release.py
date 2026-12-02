@@ -180,7 +180,7 @@ class AudioRuntimePackagingTest(unittest.TestCase):
                         package_release.validate_audio_runtime(stage, platform)
                     library.write_bytes(b"library")
                 plugin.unlink()
-                with self.assertRaisesRegex(RuntimeError, "fallback plugin missing"):
+                with self.assertRaisesRegex(RuntimeError, "Qt Multimedia plugin missing"):
                     package_release.validate_audio_runtime(stage, platform)
 
 

@@ -14,7 +14,7 @@ void initializeParametric(EqualizerSettings &eq, int sampleRate) {
 } // namespace
 AudioSettingsService::AudioSettingsService(IPlaybackBackend &backend, PlayerEngine &player, AudioSettings settings,
                                            Saver save, ImpulseLoader loadImpulse)
-    : m_backend(backend), m_player(player), m_settings(std::move(settings)), m_startupPreference(m_settings.backend),
+    : m_backend(backend), m_player(player), m_settings(std::move(settings)),
       m_save(std::move(save)), m_loadImpulse(std::move(loadImpulse)) {
     initializeParametric(m_settings.equalizer, sampleRate());
     m_player.setCrossfadeSeconds(m_settings.crossfadeSeconds);

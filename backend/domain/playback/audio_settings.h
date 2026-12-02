@@ -44,7 +44,6 @@ struct EqualizerSettings {
     bool operator==(const EqualizerSettings &) const = default;
 };
 struct AudioSettings {
-    QString backend = QStringLiteral("ffmpeg");
     double crossfadeSeconds = 0;
     EqualizerSettings equalizer;
     ReplayGainSettings replayGain;
@@ -76,8 +75,6 @@ inline Result<void> validateAudioSettings(const AudioSettings &settings) {
         return failure("ReplayGain mode must be off, track or album");
     if (!std::isfinite(settings.replayGain.preampDb) || std::abs(settings.replayGain.preampDb) > 12)
         return failure("ReplayGain preamp_db must be between -12 and 12");
-    if (settings.backend != "ffmpeg" && settings.backend != "qt")
-        return failure("backend must be ffmpeg or qt");
     if (!std::isfinite(settings.crossfadeSeconds) || settings.crossfadeSeconds < 0 || settings.crossfadeSeconds > 12)
         return failure("crossfade_seconds must be between 0 and 12");
     if (const auto equalizer = validateEqualizerSettings(settings.equalizer); !equalizer)

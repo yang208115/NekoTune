@@ -231,7 +231,7 @@ def validate_image_runtime(stage: Path, platform: str) -> None:
 
 
 def validate_audio_runtime(stage: Path, platform: str) -> None:
-    """Reject archives missing a playback/DSP library or the Qt fallback plugin."""
+    """Reject archives missing a playback/DSP library or the Qt Multimedia plugin."""
     library_dir = stage / ("lib" if platform == "linux" else "bin")
     for component in ("avformat", "avcodec", "avutil", "swresample"):
         pattern = f"lib{component}.so*" if platform == "linux" else f"{component}-*.dll"
@@ -240,7 +240,7 @@ def validate_audio_runtime(stage: Path, platform: str) -> None:
     plugins = stage / "plugins/multimedia" if platform == "linux" else stage / "bin/multimedia"
     pattern = "*.so" if platform == "linux" else "*.dll"
     if not any(path.is_file() for path in plugins.glob(pattern)):
-        raise RuntimeError(f"Qt Multimedia fallback plugin missing from {plugins}")
+        raise RuntimeError(f"Qt Multimedia plugin missing from {plugins}")
 
 
 def main() -> None:

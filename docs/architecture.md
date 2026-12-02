@@ -41,12 +41,12 @@ flowchart TD
     Router --> API[IPC API / 序列化]
     API --> Application[应用服务]
     Application --> Domain[领域规则、类型与接口]
-    Implementations[SQLite / Qt Multimedia / 文件 / 网络实现] -.->|实现接口| Domain
+    Implementations[SQLite / FFmpeg / 原生音频输出 / 文件 / 网络实现] -.->|实现接口| Domain
 ```
 
 事件沿 IPC 返回前端，由订阅该事件的控制器更新属性或模型。业务服务返回类型化数据和 `Result<T>`，JSON 转换集中在 IPC 层。
 
-全局播放速度通过 `IPlaybackBackend::setPlaybackRate` 进入 Qt Multimedia；`PlayerEngine` 校验 0.5–2.0、先保存偏好再应用，不改变歌曲／队列身份或媒体时间戳。Qt 6.10+ 的音高补偿能力决定倍速是否可用。`PlaybackController` 消费确认状态，播放栏、设置、主歌词、迷你播放器和桌面歌词共享速度；逐字视觉插值以每次解码器位置为锚点并限幅，行高亮与进度始终使用媒体位置。MPRIS 只读发布实际 `Rate`。
+全局播放速度通过 `IPlaybackBackend::setPlaybackRate` 转发给当前后端；`PlayerEngine` 校验 0.5–2.0、先保存偏好再应用，不改变歌曲／队列身份或媒体时间戳。`PlaybackController` 消费确认状态，播放栏、设置、主歌词、迷你播放器和桌面歌词共享速度；逐字视觉插值以每次解码器位置为锚点并限幅，行高亮与进度始终使用媒体位置。MPRIS 只读发布实际 `Rate`。
 
 | 层 | 负责 | 依赖约束 |
 | --- | --- | --- |
@@ -155,13 +155,13 @@ Linux 下 `nekotune_frontend` 额外链接 Qt DBus；后端、领域和应用目
 
 ### 播放与顺序
 
-`PlayerEngine` 通过 `IPlaybackBackend` 操作媒体源、播放状态、位置、音量和音频元数据，具体实现由稳定的 `PlaybackBackendSupervisor` 代理选择，默认 `FFmpegPlaybackBackend`，保留 `QtPlaybackBackend`。播放实现不负责曲库、下载或数据库访问。
+`PlayerEngine` 通过 `IPlaybackBackend` 操作媒体源、播放状态、位置、音量和音频元数据，正式程序默认注入 `FFmpegPlaybackBackend`。播放实现不负责曲库、下载或数据库访问。
 
 播放快照及进度／时长事件统一使用队列歌曲从数据库读取的 `duration_ms`，解码器只提供实时位置与补充标签。时长补齐通过 `LibraryService::durationUpdated` 更新队列、当前播放快照和歌单；已有歌名、歌手和正数时长时，歌词匹配无需等待解码器加载。
 
-`BackendRuntime` 可接收播放后端工厂，每次启动均在后端线程创建适配器，再由 `BackendSession` 持有。正式程序默认使用 FFmpeg；后端偏好重启生效，尚未输出音频的格式／解码初始化失败最多回退 Qt 一次，网络与设备故障不触发回退。FFmpeg 当前仅支持原速，不覆写 Qt 倍速偏好；IPC／QML 播放业务测试注入模拟后端，不依赖运行机器是否有音频设备。无设备时保持暂停的行为另外通过模拟设备和实际 Qt 适配器验证。
+`BackendRuntime` 可接收播放后端工厂，每次启动均在后端线程创建适配器，再由 `BackendSession` 持有。正式程序使用 FFmpeg 后端，当前仅支持原速，不覆写已有倍速偏好；IPC／QML 播放业务测试注入模拟后端，不依赖运行机器是否有音频设备。
 
-音频设备由同一接口暴露普通设备／端口数据和输出可用性信号，Qt 类型保留在基础设施层。`AudioOutputService` 负责持久选择与默认设备／断开策略，保存回调在 `BackendSession` 注入。Linux 可选的 `PulseAudioPorts` 使用原生 libpulse 异步订阅和切换同声卡端口，通过非阻塞主循环迭代接入后端线程，并在切换后回读确认。两种后端共用 `AudioOutputDevices` 的设备／端口实现，在设备或耳机端口丢失时停用输出，`PlayerEngine` 清除待播放意图并检查所有起播路径；前端的共享 `AudioOutputController` 通过 IPC 同步设置页和播放栏，不直接枚举本机音频设备。
+音频设备由同一接口暴露普通设备／端口数据和输出可用性信号，Qt 类型保留在基础设施层。`AudioOutputService` 负责持久选择与默认设备／断开策略，保存回调在 `BackendSession` 注入。Linux 可选的 `PulseAudioPorts` 使用原生 libpulse 异步订阅和切换同声卡端口，通过非阻塞主循环迭代接入后端线程，并在切换后回读确认。`AudioOutputDevices` 在设备或耳机端口丢失时停用输出，`PlayerEngine` 清除待播放意图并检查所有起播路径；前端的共享 `AudioOutputController` 通过 IPC 同步设置页和播放栏，不直接枚举本机音频设备。
 
 `PlayerQueue` 是领域队列，歌曲 ID 与队列项 ID 分开：同一歌曲可以在队列中出现多次，每个队列项仍有独立身份。`QueueService` 恢复持久队列，并提供先写库、后更新内存的提交入口。
 

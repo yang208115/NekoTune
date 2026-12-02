@@ -255,8 +255,7 @@ QJsonObject audioSettingsJson(const AudioSettings &settings) {
     }
     if (eq.parametricMode || eq.parametric)
         equalizer.insert("mode", eq.parametricMode ? "parametric" : "basic");
-    QJsonObject json{{"backend", settings.backend},
-                     {"crossfade_seconds", settings.crossfadeSeconds},
+    QJsonObject json{{"crossfade_seconds", settings.crossfadeSeconds},
                      {"replay_gain", QJsonObject{{"mode", settings.replayGain.mode}, {"preamp_db", settings.replayGain.preampDb}}},
                      {"equalizer", equalizer}, {"effects", effectsJson(settings.effectsRack)}};
     const auto &convolution = settings.convolution;
@@ -335,11 +334,6 @@ Result<AudioSettings> parseAudioSettings(const QJsonObject &patch, AudioSettings
             if (!gain.value("preamp_db").isDouble()) return failure("ReplayGain preamp_db must be a number");
             settings.replayGain.preampDb = gain.value("preamp_db").toDouble();
         }
-    }
-    if (patch.contains("backend")) {
-        if (!patch.value("backend").isString())
-            return failure("backend must be a string");
-        settings.backend = patch.value("backend").toString();
     }
     if (patch.contains("crossfade_seconds")) {
         if (!patch.value("crossfade_seconds").isDouble())

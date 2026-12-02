@@ -21,7 +21,6 @@ class AudioSettingsService final : public QObject {
     AudioSettings settings() const { return m_settings; }
     QString activeBackend() const { return m_backend.backendName(); }
     BackendCapabilities capabilities() const { return m_backend.backendCapabilities(); }
-    bool restartRequired() const { return m_settings.backend != m_startupPreference; }
     float gainReductionDb() const { return m_backend.gainReductionDb(); }
     AudioSignalPath signalPath() const { return m_backend.signalPath(); }
     bool resamplerBypassed() const { return m_backend.resamplerBypassed(); }
@@ -60,7 +59,6 @@ class AudioSettingsService final : public QObject {
     IPlaybackBackend &m_backend;
     PlayerEngine &m_player;
     AudioSettings m_settings;
-    QString m_startupPreference;
     Saver m_save;
     QTimer m_eqPreviewTimer;
     std::optional<EqualizerSettings> m_eqPreview;

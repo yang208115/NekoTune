@@ -5,7 +5,6 @@
 #include "infrastructure/playback/pcm_decoder.h"
 #include "infrastructure/playback/pcm_dsp.h"
 #include "infrastructure/playback/pcm_renderer.h"
-#include "infrastructure/playback/playback_backend_supervisor.h"
 #include "ipc/serialization/audio_serialization.h"
 #include "runtime/backend_runtime.h"
 #include "support/audio_backend.h"
@@ -125,7 +124,7 @@ class Audio final : public TestAudioBackend {
     ReplayGainSettings gainSettings;
     ReplayGainData gainData;
     double level = .8;
-    QString backendName() const override { return supported ? "ffmpeg" : "qt"; }
+    QString backendName() const override { return QStringLiteral("ffmpeg"); }
     BackendCapabilities backendCapabilities() const override { return {supported, supported, supported, supported}; }
     void setSource(const QUrl &source) override { url = source; }
     QUrl source() const override { return url; }
@@ -370,7 +369,7 @@ class ReplayGainTest : public QObject {
         QVERIFY(std::abs(pcm[6000 * 2] - .1f) < .00001);
         QVERIFY(std::abs(pcm[4800 * 2] - pcm[4799 * 2]) < .001);
     }
-    void settingsPersistenceAndBackendFallback() {
+    void settingsPersistenceValidation() {
         QVERIFY(!parseAudioSettings({{"replay_gain", QJsonObject{{"mode", "bogus"}}}}));
         QVERIFY(!parseAudioSettings({{"replay_gain", QJsonObject{{"preamp_db", 13}}}}));
         QVERIFY(!parseAudioSettings({{"replay_gain", QJsonObject{{"preamp_db", "3"}}}}));
@@ -379,39 +378,21 @@ class ReplayGainTest : public QObject {
         QCOMPARE(parseAudioSettings(audioSettingsJson(parsed.value())).value(), parsed.value());
         QTemporaryDir dir;
         StoreFixture store(dir.filePath("state.db"));
-        Audio *active = nullptr;
-        PlaybackBackendSupervisor backend(
-            "ffmpeg",
-            [&] {
-                auto audio = std::make_unique<Audio>();
-                active = audio.get();
-                audio->gainData = {-3, -5, {}, {}, "tag", "tag"};
-                return audio;
-            },
-            [] {
-                auto audio = std::make_unique<Audio>();
-                audio->supported = false;
-                return audio;
-            });
+        Audio backend;
+        backend.gainData = {-3, -5, {}, {}, "tag", "tag"};
         QueueService queue(store.queueRepo, store.songRepo, store.db);
         PlayerEngine player(backend, queue);
         bool save = false;
         AudioSettingsService settings(backend, player, {}, [&](const AudioSettings &) { return save; });
         QVERIFY(!settings.update(parsed.value()));
-        QCOMPARE(active->gainSettings.mode, QString("off"));
+        QCOMPARE(backend.gainSettings.mode, QString("off"));
         save = true;
         QVERIFY(settings.update(parsed.value()));
         QCOMPARE(settings.replayGainStatus().gainDb, -3.0);
         QCOMPARE(backend.volume(), .8);
-        backend.setSource(QUrl::fromLocalFile(dir.filePath("a.wav")));
-        emit active->decoderFailure("fallback", true);
-        QTRY_COMPARE(backend.backendName(), QString("qt"));
-        QCOMPARE(settings.replayGainStatus().source, QString("unavailable"));
-        QCOMPARE(settings.replayGainStatus().gainDb, 0.0);
         QCOMPARE(settings.settings().replayGain.mode, QString("album"));
-        backend.setSource(QUrl::fromLocalFile(dir.filePath("b.wav")));
-        QCOMPARE(active->gainSettings.mode, QString("album"));
-        QCOMPARE(active->gainSettings.preampDb, 2.0);
+        QCOMPARE(backend.gainSettings.mode, QString("album"));
+        QCOMPARE(backend.gainSettings.preampDb, 2.0);
     }
     void ipcValidationAlbumExpansionAndRestart() {
         QTemporaryDir dir;

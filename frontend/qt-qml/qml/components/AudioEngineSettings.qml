@@ -53,27 +53,6 @@ Rectangle {
         id: content
         anchors.fill: parent; anchors.margins: 18; spacing: Theme.spaceMd
         Label { text: root.t("audio_engine"); color: Theme.textPrimary; font.pixelSize: Theme.fontDialogTitle }
-        RowLayout {
-            Layout.fillWidth: true
-            Label { Layout.fillWidth: true; text: root.t("audio_backend"); color: Theme.textSecondary }
-            ComboBox {
-                objectName: "audioBackendChoice"
-                model: ["FFmpeg", "Qt Multimedia"]
-                currentIndex: root.settings.backend === "qt" ? 1 : 0
-                onActivated: if (root.controller) root.controller.setAudioBackend(currentIndex === 1 ? "qt" : "ffmpeg")
-                Accessible.name: root.t("audio_backend")
-            }
-        }
-        Label {
-            Layout.fillWidth: true
-            text: root.t("audio_backend_actual") + ": " + (root.settings.active_backend || "—")
-            color: Theme.textMuted
-        }
-        Label {
-            objectName: "audioBackendRestartNotice"
-            Layout.fillWidth: true; visible: Boolean(root.settings.restart_required)
-            text: root.t("audio_backend_restart"); color: Theme.textSecondary; wrapMode: Text.WordWrap
-        }
         AudioSignalPathView {
             Layout.fillWidth: true
             visible: root.settings.signal_path !== undefined

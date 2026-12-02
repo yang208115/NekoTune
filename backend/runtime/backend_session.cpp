@@ -4,7 +4,7 @@
 #include "infrastructure/extensions/capabilities/extension_lyrics_provider.h"
 #include "infrastructure/lyrics/lrclib_provider.h"
 #include "infrastructure/lyrics/lyrics_storage.h"
-#include "infrastructure/playback/playback_backend_supervisor.h"
+#include "infrastructure/playback/ffmpeg_playback_backend.h"
 #include "ipc/serialization/audio_serialization.h"
 #include "infrastructure/playback/impulse_file.h"
 #include "storage/resource_repository.h"
@@ -48,8 +48,7 @@ BackendSession::BackendSession(std::unique_ptr<IPlaybackBackend> audio)
       m_playlistRepository(m_database), m_tagRepository(m_database), m_historyRepository(m_database),
       m_library(m_songs, m_tagRepository, m_database), m_playlists(m_playlistRepository),
       m_tags(m_tagRepository), m_queue(m_queueRepository, m_songs, m_database),
-      m_audio(audio ? std::move(audio)
-                    : std::make_unique<PlaybackBackendSupervisor>(savedAudioSettings().backend)),
+      m_audio(audio ? std::move(audio) : std::make_unique<FFmpegPlaybackBackend>()),
       m_pcm(*m_audio),
       m_shuffleStrategies(AppPaths::setting("shuffle_strategy").toString(),
                           [](const QString &id) { return AppPaths::saveSetting("shuffle_strategy", id); }),

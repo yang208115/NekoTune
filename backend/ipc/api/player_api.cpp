@@ -30,14 +30,11 @@ void registerPlayerApi(IpcRouter &router, ApiContext &api) {
     router.registerMethod("player.audio_settings", [&api](const auto &, auto done) {
         done(api.audioSettings ? success(api.audioSettingsStatus()) : error(failure("Audio settings unavailable", ErrorCode::Unavailable)));
     });
-    for (const auto &method : {QString("player.set_audio_backend"), QString("player.set_transition"), QString("player.set_equalizer"), QString("player.set_replay_gain"), QString("player.set_dsp_rack")}) {
+    for (const auto &method : {QString("player.set_transition"), QString("player.set_equalizer"), QString("player.set_replay_gain"), QString("player.set_dsp_rack")}) {
         router.registerMethod(method, [&api, method](const QJsonObject &params, auto done) {
             if (!api.audioSettings) { done(error(failure("Audio settings unavailable", ErrorCode::Unavailable))); return; }
             QJsonObject patch;
-            if (method == "player.set_audio_backend") {
-                if (!params.contains("backend")) { done(error(failure("backend is required"))); return; }
-                patch.insert("backend", params.value("backend"));
-            } else if (method == "player.set_transition") {
+            if (method == "player.set_transition") {
                 if (!params.contains("crossfade_seconds")) { done(error(failure("crossfade_seconds is required"))); return; }
                 patch.insert("crossfade_seconds", params.value("crossfade_seconds"));
             } else if (method == "player.set_dsp_rack") {

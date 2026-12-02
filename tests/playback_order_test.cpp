@@ -185,10 +185,7 @@ class PlaybackOrderTest final : public QObject {
         IpcClient client; PlaybackController controller(client); client.connectBackend();
         QTRY_VERIFY(!controller.audioSettings().isEmpty());
         const auto original = peer.call("player.audio_settings").value("data").toObject().value("audio_settings").toObject();
-        QCOMPARE(original.value("backend").toString(), QString("ffmpeg"));
-        QCOMPARE(peer.call("player.set_audio_backend", {{"backend", "qt"}}).value("status").toString(), QString("ok"));
-        QTRY_COMPARE(controller.audioSettings().value("backend").toString(), QString("qt"));
-        QVERIFY(controller.audioSettings().value("restart_required").toBool());
+        QCOMPARE(original.value("active_backend").toString(), QString("ffmpeg"));
         QCOMPARE(peer.call("player.set_transition", {{"crossfade_seconds", 3.5}}).value("status").toString(), QString("ok"));
         QCOMPARE(peer.call("player.set_equalizer", {{"preset", "bass"}, {"enabled", true}}).value("status").toString(), QString("ok"));
         QTRY_VERIFY(controller.audioSettings().value("equalizer").toMap().value("enabled").toBool());
@@ -199,9 +196,8 @@ class PlaybackOrderTest final : public QObject {
         runtime.stop(); QVERIFY(runtime.start());
         OrderPeer restored; QVERIFY(restored.connect(runtime.serverName()));
         const auto saved = restored.event("server.connected").value("data").toObject().value("audio_settings").toObject();
-        QCOMPARE(saved.value("backend").toString(), QString("qt"));
+        QCOMPARE(saved.value("active_backend").toString(), QString("ffmpeg"));
         QCOMPARE(saved.value("crossfade_seconds").toDouble(), 3.5);
-        QVERIFY(!saved.value("restart_required").toBool());
         QVERIFY(saved.value("equalizer").toObject().value("enabled").toBool());
         runtime.stop();
         // Subsequent tests start with their own baseline preferences.

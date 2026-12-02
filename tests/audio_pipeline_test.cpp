@@ -4,7 +4,6 @@
 #include "infrastructure/playback/pcm_renderer.h"
 #include "infrastructure/playback/pcm_dsp.h"
 #include "infrastructure/playback/pcm_output_clock.h"
-#include "infrastructure/playback/playback_backend_supervisor.h"
 #include "application/playback/audio_settings_service.h"
 #include "domain/playback/transition_policy.h"
 #include "ipc/serialization/audio_serialization.h"
@@ -720,47 +719,6 @@ class AudioPipelineTest : public QObject {
         QCOMPARE(ended.size(), size_t(1));
         QVERIFY(ended.front().ended);
     }
-    void controlledFallbackAndNewSourceRetry() {
-        TransitionAudio *preferred = nullptr, *fallback = nullptr;
-        int preferredInstances = 0, fallbackInstances = 0;
-        PlaybackBackendSupervisor backend(
-            "ffmpeg",
-            [&]() -> std::unique_ptr<IPlaybackBackend> {
-                auto audio = std::make_unique<TransitionAudio>();
-                preferred = audio.get();
-                ++preferredInstances;
-                return audio;
-            },
-            [&]() -> std::unique_ptr<IPlaybackBackend> {
-                auto audio = std::make_unique<TransitionAudio>();
-                audio->name = "qt";
-                fallback = audio.get();
-                ++fallbackInstances;
-                return audio;
-            });
-        backend.setAudioOutput("c3BlYWtlcg==");
-        backend.setVolume(.3);
-        const QUrl url = QUrl::fromLocalFile("/music/unsupported.audio");
-        backend.setSource(url);
-        backend.play();
-        QSignalSpy errors(&backend, &IPlaybackBackend::failed), released(&backend, &IPlaybackBackend::sourceReleased);
-        emit preferred->decoderFailure("unsupported", true);
-        QTRY_COMPARE(backend.backendName(), QString("qt"));
-        QCOMPARE(fallbackInstances, 1);
-        QCOMPARE(backend.source(), url);
-        QCOMPARE(fallback->plays, 1);
-        QCOMPARE(errors.size(), 0);
-        emit fallback->decoderFailure("also unsupported", true);
-        QCOMPARE(errors.size(), 1);
-        QCOMPARE(fallbackInstances, 1);
-        backend.setSource(QUrl::fromLocalFile("/music/new.wav"));
-        QCOMPARE(preferredInstances, 2);
-        QCOMPARE(backend.backendName(), QString("ffmpeg"));
-        emit preferred->decoderFailure("network error", false);
-        QCOMPARE(errors.size(), 2);
-        QCOMPARE(fallbackInstances, 1);
-        QVERIFY(!released.isEmpty());
-    }
     void nativeDecodeAndSeek() {
         QTemporaryDir dir;
         const auto samples = wave(48000, 48000);
@@ -1463,7 +1421,7 @@ class AudioPipelineTest : public QObject {
         QVERIFY(heardTail);
     }
 
-    void settingsPersistenceFailureAndRestartPreference() {
+    void settingsPersistenceFailureAndLegacyBackendField() {
         QTemporaryDir dir;
         StoreFixture store(dir.filePath("settings.db"));
         QueueService queue(store.queueRepo, store.songRepo, store.db);
@@ -1472,18 +1430,17 @@ class AudioPipelineTest : public QObject {
         bool save = false;
         AudioSettingsService service(audio, player, {}, [&](const AudioSettings &) { return save; });
         auto settings = service.settings();
-        settings.backend = "qt";
         settings.crossfadeSeconds = 4;
         QVERIFY(!service.update(settings));
-        QVERIFY(!service.restartRequired());
-        QCOMPARE(service.settings().backend, QString("ffmpeg"));
+        QCOMPARE(service.settings().crossfadeSeconds, 0.0);
         save = true;
         QVERIFY(service.update(settings));
-        QVERIFY(service.restartRequired());
+        QCOMPARE(service.settings().crossfadeSeconds, 4.0);
         QCOMPARE(service.activeBackend(), QString("ffmpeg"));
-        settings.backend = "ffmpeg";
-        QVERIFY(service.update(settings));
-        QVERIFY(!service.restartRequired());
+
+        const auto legacy = parseAudioSettings({{"backend", "qt"}, {"crossfade_seconds", 2.5}});
+        QVERIFY(legacy);
+        QCOMPARE(legacy.value().crossfadeSeconds, 2.5);
     }
 };
 QTEST_GUILESS_MAIN(AudioPipelineTest)

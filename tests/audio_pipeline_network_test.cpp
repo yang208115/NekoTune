@@ -78,13 +78,12 @@ class AudioNetworkTest final : public QObject {
         QVERIFY(fixture.rangeRequests > 0);
         QCOMPARE(decoder.available(), size_t(12000));
     }
-    void expiredSourceIsNotAFormatFallback() {
+    void expiredSourceReportsError() {
         AudioServer fixture;
         QVERIFY(fixture.server.listen(QHostAddress::LocalHost));
         PcmDecoder decoder(fixture.url("expired"));
         QTRY_VERIFY_WITH_TIMEOUT(decoder.info().eof, 5000);
         QVERIFY(!decoder.info().error.isEmpty());
-        QVERIFY(!decoder.info().fallbackEligible);
     }
     void stalledReadCanBeCancelled() {
         AudioServer fixture;

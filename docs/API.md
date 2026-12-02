@@ -190,10 +190,9 @@ Linux MPRIS 的 `Rate` 为只读实际速度，变化发送 `PropertiesChanged`�
 ### 音频引擎设置
 
 - `player.audio_settings`：读取配置、实际后端和能力。
-- `player.set_audio_backend`：`{"backend":"ffmpeg"}` 或 `{"backend":"qt"}`，重启生效。
 - `player.set_transition`：`{"crossfade_seconds":3.5}`，范围 0–12，0 关闭淡入淡出但保留 Gapless。
 - `player.set_equalizer`：部分更新 `enabled`、`auto_headroom`、`preamp_db`、`gains`（恰好 10 个数）或 `preset`（`flat` / `bass` / `vocal` / `bright`）。`gains` 与 `preset` 互斥，所有增益范围 −12～+12 dB。
-- `player.set_replay_gain`：部分更新 `mode`（`off` / `track` / `album`）和 `preamp_db`（−12～+12 dB），默认 `off` / `0`。配置持久化，Qt 不支持时仍保留设置。
+- `player.set_replay_gain`：部分更新 `mode`（`off` / `track` / `album`）和 `preamp_db`（−12～+12 dB），默认 `off` / `0`。配置持久化。
 - `player.analyze_loudness`：可选 `ids`（1～10000 个正整数歌曲 ID，去重）；省略时分析可用本地曲库，传入空数组或不存在 ID 返回错误。选中的专辑会扩展至全部已入库成员，跳过已具备数据的组。仅允许一个后台任务，响应立即返回进度；不修改原音频，不自动重新启动。
 - `player.cancel_loudness_analysis`：请求取消当前分析；重复取消安全，停止后 `running` 为 false。已经完成的缓存保留。
 
@@ -202,7 +201,7 @@ Linux MPRIS 的 `Rate` 为只读实际速度，变化发送 `PropertiesChanged`�
 `resampler_bypassed` 为运行时状态。FFmpeg 后端播放的源与输出设备报告的采样率和立体声布局一致，且没有变速或交叉混音时，该值为 `true`。它随 `player.audio_settings_changed` 更新，不写入音频设置。配置示例：
 
 ```json
-{"audio_settings":{"backend":"ffmpeg","active_backend":"ffmpeg","restart_required":false,"crossfade_seconds":0,"gapless_supported":true,"crossfade_supported":true,"equalizer_supported":true,"sample_rate":48000,"resampler_bypassed":true,"frequencies":[31,62,125,250,500,1000,2000,4000,8000,16000],"available_bands":[true,true,true,true,true,true,true,true,true,true],"equalizer":{"enabled":false,"auto_headroom":true,"preamp_db":0,"gains":[0,0,0,0,0,0,0,0,0,0]}}}
+{"audio_settings":{"active_backend":"ffmpeg","crossfade_seconds":0,"gapless_supported":true,"crossfade_supported":true,"equalizer_supported":true,"sample_rate":48000,"resampler_bypassed":true,"frequencies":[31,62,125,250,500,1000,2000,4000,8000,16000],"available_bands":[true,true,true,true,true,true,true,true,true,true],"equalizer":{"enabled":false,"auto_headroom":true,"preamp_db":0,"gains":[0,0,0,0,0,0,0,0,0,0]}}}
 ```
 
 专业 EQ 通过 `player.set_equalizer` 的 `mode` 选择，取值为 `basic` 或 `parametric`。首次选择专业模式时，用当前输出采样率下的一倍频程等效 Q 和基础设置初始化专业参数。旧客户端仍可更新 `gains` 或 `preset` 来选择基础模式，两套设置分别保留。全局 `enabled` 适用于当前模式。
@@ -218,7 +217,7 @@ Linux MPRIS 的 `Rate` 为只读实际速度，变化发送 `PropertiesChanged`�
 - `player.export_equalizer_preset` 返回 `data.text`，内容为当前模式的前级增益和滤波器。自动余量是播放器设置。
 - `player.load_equalizer_preset` 与 `player.remove_equalizer_preset` 接收已保存的 `name`。已保存的预设通过 `audio_settings.eq_presets` 返回，最多 8 套。
 
-DSP 机架通过 `player.set_dsp_rack` 保存顺序或局部模块参数，响应和事件通过 `audio_settings.effects` 返回已确认设置。旧配置载入时四个模块默认关闭。`effects_supported` 表示当前后端可运行机架，Qt 后端保留所存配置。`compressor_gain_reduction_db` 为读取状态时最近一个送入输出队列的 PCM 块的正值峰值压缩量，取补偿增益和并联混合前的湿声包络。
+DSP 机架通过 `player.set_dsp_rack` 保存顺序或局部模块参数，响应和事件通过 `audio_settings.effects` 返回已确认设置。旧配置载入时四个模块默认关闭。`effects_supported` 表示当前后端可运行机架。`compressor_gain_reduction_db` 为读取状态时最近一个送入输出队列的 PCM 块的正值峰值压缩量，取补偿增益和并联混合前的湿声包络。
 
 ```json
 {"order":["equalizer","compressor","crossfeed","stereo_field","channel_matrix"],"compressor":{"enabled":true,"threshold_db":-24,"ratio":4,"attack_ms":10,"release_ms":100,"knee_db":6,"makeup_db":2,"mix":0.8}}
@@ -233,21 +232,21 @@ DSP 机架通过 `player.set_dsp_rack` 保存顺序或局部模块参数，响�
 
 带 `order` 的请求包含六个唯一模块标识，其中第六个为 `convolution`。旧五项数组仍可载入，卷积附加在数组末尾。更改 EQ 或卷积开关分别走 `player.set_equalizer` 与 `player.set_convolution`。
 
-实际能力来自运行中的后端，可能因受控回退而不同于保存的偏好；输出采样率为 0 时各频段暂不可用。FFmpeg 当前仅支持原速，`playback_rate_supported` 为 false，不改写已存储的倍速值。手动切歌不使用 Crossfade；预加载不发布 `player.track_changed`，边界到达才提交选择、更新播放次数和歌词。
+实际能力来自运行中的后端；输出采样率为 0 时各频段暂不可用。FFmpeg 当前仅支持原速，`playback_rate_supported` 为 false，不改写已存储的倍速值。手动切歌不使用 Crossfade；预加载不发布 `player.track_changed`，边界到达才提交选择、更新播放次数和歌词。
 
-`audio_settings` 还包含以下响度字段，设置、歌曲切换、后端回退和分析进度均通过 `player.audio_settings_changed` 同步：
+`audio_settings` 还包含以下响度字段，设置、歌曲切换和分析进度均通过 `player.audio_settings_changed` 同步：
 
 ```json
 {"replay_gain":{"mode":"track","preamp_db":0},"replay_gain_supported":true,"replay_gain_status":{"gain_db":-4.5,"source":"tag","peak_limited":false},"loudness_analysis":{"running":false,"cancelling":false,"cancelled":false,"completed":0,"total":0,"error":""}}
 ```
 
-`source` 为 `off`、`tag`、`analysis`、`missing` 或 `unavailable`。`gain_db` 为选定模式、预增益及峰值余量合成后的 ReplayGain 目标增益，不含 EQ／动态限幅。缺少对应数据时不套用预增益、不回退另一模式，返回 `missing` / `0`；Qt 返回 `unavailable` / `0`。分析 `completed` 为完成或已有数据跳过的文件数，`error` 为最近错误，取消及部分失败时可能小于 `total`。分析分组、−18 LUFS 目标、静音与缓存失效规则见 [音频引擎](audio-engine.md)。
+`source` 为 `off`、`tag`、`analysis`、`missing` 或 `unavailable`。`gain_db` 为选定模式、预增益及峰值余量合成后的 ReplayGain 目标增益，不含 EQ／动态限幅。缺少对应数据时不套用预增益、不回退另一模式，返回 `missing` / `0`。分析 `completed` 为完成或已有数据跳过的文件数，`error` 为最近错误，取消及部分失败时可能小于 `total`。分析分组、−18 LUFS 目标、静音与缓存失效规则见 [音频引擎](audio-engine.md)。
 
 ### 扩展 DSP
 
 `audio_settings.extension_dsp_status` 包含 `order`（内置和已注册节点的完整排列）及 `nodes`（按 `扩展ID/节点ID` 索引）。节点提供纯文本 `name`、`enabled`、`requested_enabled`、`error` 和参数列表。发生故障时 `enabled` 为 false，可清除保存的开关 `requested_enabled`。每个参数包含 `id`、`name`、`minimum`、`maximum` 和已确认的 `value`。
 
-`player.set_extension_dsp` 接收 `{"id":"example.dsp/gain","enabled":true,"parameters":{"gain":1.5}}` 的部分更新，或只传 `order` 以排序整个机架。顺序含每个可用节点一次。提交成功后返回 `audio_settings`，设置按稳定 ID 保存。Qt 后端保留设置，安全模式不启用扩展。此方法仅向宿主客户端开放。
+`player.set_extension_dsp` 接收 `{"id":"example.dsp/gain","enabled":true,"parameters":{"gain":1.5}}` 的部分更新，或只传 `order` 以排序整个机架。顺序含每个可用节点一次。提交成功后返回 `audio_settings`，设置按稳定 ID 保存。安全模式不启用扩展。此方法仅向宿主客户端开放。
 
 信号路径 `rack.modules` 和扩展状态 `extensions.list` 的 `dsp_nodes` 显示故障原因，包括 `extension_dsp_exception`、`extension_dsp_non_finite` 和 `extension_dsp_timeout`。故障节点退出活动机架，重新启用扩展后创建新的节点实例。
 

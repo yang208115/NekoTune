@@ -4,7 +4,6 @@
 #include "controllers/lyrics_controller.h"
 #include "controllers/playback_controller.h"
 #include "platform/system_media_bridge.h"
-#include "infrastructure/playback/qt_playback_backend.h"
 #include <QDataStream>
 #include <QFile>
 #include <QSignalSpy>
@@ -115,30 +114,6 @@ class SystemMediaTest final : public QObject {
         QVERIFY(m_player->play());
         emit m_audio->stateChanged(PlayerState::Loading);
         QCOMPARE(int(m_player->snapshot().state), int(PlayerState::Loading));
-    }
-    void qtAdapterReportsObservedSeek() {
-        QFile file(m_dir.filePath("seek.wav"));
-        QVERIFY(file.open(QIODevice::WriteOnly));
-        QDataStream stream(&file); stream.setByteOrder(QDataStream::LittleEndian);
-        file.write("RIFF", 4); stream << quint32(36 + 88200); file.write("WAVEfmt ", 8);
-        stream << quint32(16) << quint16(1) << quint16(1) << quint32(44100) << quint32(88200)
-               << quint16(2) << quint16(16);
-        file.write("data", 4); stream << quint32(88200); file.write(QByteArray(88200, '\0')); file.close();
-        QtPlaybackBackend audio;
-        QSignalSpy seeks(&audio, &IPlaybackBackend::seeked);
-        audio.setSource(QUrl::fromLocalFile(file.fileName()));
-        QTRY_VERIFY_WITH_TIMEOUT(audio.seekable(), 5000);
-        audio.seek(500);
-        QTRY_COMPARE(seeks.count(), 1);
-        const auto observed = seeks.first().first().toLongLong();
-        QVERIFY(observed >= 400 && observed <= 600);
-        QCOMPARE(observed, audio.position());
-        audio.setSource({});
-        QVERIFY(!audio.seekable());
-        const auto count = seeks.count();
-        audio.seek(700);
-        QTest::qWait(30);
-        QCOMPARE(seeks.count(), count);
     }
     void bridgeMetadataUnitsAndMappings() {
         qputenv("NEKOTUNE_SOCKET", m_dir.filePath("absent.sock").toUtf8());

@@ -16,7 +16,6 @@ Rectangle {
             subscriptions = subscriptions.concat([visible])
             if (!visible) audioTelemetry = ({})
         }
-        property string requestedBackend: ""
         property var requestedEq: ({})
         property real requestedFade: -1
         property var requestedReplay: ({})
@@ -94,7 +93,6 @@ Rectangle {
         }
         property int analysisStarts: 0
         property int analysisCancels: 0
-        function setAudioBackend(backend) { requestedBackend = backend }
         property var previews: []
         property var commits: []
         property var importRequest: ({})
@@ -156,8 +154,8 @@ Rectangle {
             viewport.contentY = 0
             audio.audioTelemetry = ({})
             audio.subscriptions = []
-            audio.audioSettings = {backend: "ffmpeg", active_backend: "ffmpeg", crossfade_seconds: 0,
-                crossfade_supported: true, equalizer_supported: true, effects_supported: true, restart_required: false,
+            audio.audioSettings = {active_backend: "ffmpeg", crossfade_seconds: 0,
+                crossfade_supported: true, equalizer_supported: true, effects_supported: true,
                 effects: {order: ["equalizer", "compressor", "crossfeed", "stereo_field", "channel_matrix"],
                           compressor: {enabled: false, threshold_db: -18, ratio: 3},
                           crossfeed: {enabled: false, amount: 0.3}, stereo_field: {enabled: false, width: 1},
@@ -167,7 +165,7 @@ Rectangle {
                 loudness_analysis: {running: false, total: 0, completed: 0},
                 available_bands: [true,true,true,true,true,true,true,true,true,false],
                 equalizer: {enabled: true, auto_headroom: true, preamp_db: 0, gains: [0,0,0,0,0,0,0,0,0,0]}}
-            audio.requestedBackend = ""; audio.requestedEq = ({}); audio.requestedFade = -1
+            audio.requestedEq = ({}); audio.requestedFade = -1
             audio.requestedReplay = ({}); audio.analysisStarts = 0; audio.analysisCancels = 0
             audio.requestedRack = ({}); audio.persistedRack = ""; audio.rejectRack = false
             audio.convolutionRequest = ({}); audio.fileRequest = ""; audio.pendingConvolution = null
@@ -262,17 +260,6 @@ Rectangle {
             compare(audio.audioSettings.equalizer.gains[0], 0)
             verify(!findChild(panel, "audioEqualizerBand9").enabled)
         }
-        function test_backendPreferenceWaitsForConfirmation() {
-            const choice = findChild(panel, "audioBackendChoice")
-            choice.forceActiveFocus()
-            keyClick(Qt.Key_Space); keyClick(Qt.Key_Down); keyClick(Qt.Key_Return)
-            tryCompare(audio, "requestedBackend", "qt")
-            compare(audio.audioSettings.active_backend, "ffmpeg")
-            let settings = Object.assign({}, audio.audioSettings)
-            settings.backend = "qt"; settings.restart_required = true
-            audio.audioSettings = settings
-            verify(findChild(panel, "audioBackendRestartNotice").visible)
-        }
         function test_layout() {
             for (const width of [640, 900]) {
                 scene.width = width
@@ -294,9 +281,9 @@ Rectangle {
             const screenshot = scene.fixtures.screenshotPath("audio-engine")
             if (screenshot) grabImage(scene).save(screenshot)
         }
-        function test_fallbackDisablesDspAndKeepsSettings() {
+        function test_unsupportedCapabilitiesDisableControlsAndKeepSettings() {
             let settings = Object.assign({}, audio.audioSettings)
-            settings.active_backend = "qt"; settings.equalizer_supported = false; settings.crossfade_supported = false
+            settings.equalizer_supported = false; settings.crossfade_supported = false
             settings.replay_gain_supported = false; settings.replay_gain = {mode: "album", preamp_db: 3}
             settings.effects_supported = false
             audio.audioSettings = settings

@@ -212,8 +212,8 @@ class PcmCaptureTest : public QObject {
         });
         connect(&audio, &IPlaybackBackend::stateChanged, &audio,
                 [](auto state) { qInfo() << "Native audio state" << int(state); });
-        connect(&audio, &IPlaybackBackend::decoderFailure, &audio,
-                [](const QString &message, bool) { qWarning() << message; });
+        connect(&audio, &IPlaybackBackend::failed, &audio,
+                [](const QString &message) { qWarning() << message; });
         audio.setSource(QUrl::fromLocalFile(fixture.fileName()));
         audio.finishAfterCurrent();
         audio.play();
