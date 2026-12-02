@@ -60,6 +60,7 @@
         <file>qml/components/DspRackSettings.qml</file>
         <file>qml/components/IRConvolutionSettings.qml</file>
         <file>qml/components/ParametricEqEditor.qml</file>
+        <file>qml/components/GraphicEqFaders.qml</file>
         <file>qml/components/EqResponsePlot.qml</file>
         <file>qml/components/EqPresetDialog.qml</file>
         <file>qml/components/AiSettingsPanel.qml</file>

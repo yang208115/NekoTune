@@ -136,6 +136,44 @@ Result<AudioSettingsService::EqImportResult> AudioSettingsService::importEqPrese
     return EqImportResult{std::move(unique), std::move(report)};
 }
 
+Result<QString> AudioSettingsService::saveEqPreset(QString name, bool overwrite) {
+    name = name.trimmed();
+    if (name.isEmpty() || name.size() > MaxEqPresetName)
+        return failure("Preset name must contain 1 to 80 characters");
+    const auto &eq = m_settings.equalizer;
+    const auto currentPreset = eq.parametricMode && eq.parametric ? eq.parametric->preset : legacyPreset(eq, sampleRate());
+    if (!validEqPreset(currentPreset))
+        return failure("Invalid parametric equalizer");
+    auto next = m_settings;
+    if (overwrite) {
+        for (auto &entry : next.eqPresets) {
+            if (name.compare(entry.name, Qt::CaseInsensitive) == 0) {
+                entry.preset = currentPreset;
+                const QString savedName = entry.name;
+                if (const auto result = update(std::move(next)); !result)
+                    return result.error();
+                return savedName;
+            }
+        }
+    }
+    if (m_settings.eqPresets.size() >= MaxEqPresets)
+        return failure("The EQ preset library is full");
+    const auto exists = [this](const QString &candidate) {
+        return std::any_of(m_settings.eqPresets.begin(), m_settings.eqPresets.end(), [&](const auto &entry) {
+            return candidate.compare(entry.name, Qt::CaseInsensitive) == 0;
+        });
+    };
+    auto unique = name;
+    for (int i = 2; exists(unique); ++i) {
+        const auto suffix = QStringLiteral(" (%1)").arg(i);
+        unique = name.left(MaxEqPresetName - suffix.size()) + suffix;
+    }
+    next.eqPresets.push_back({unique, currentPreset});
+    if (const auto result = update(std::move(next)); !result)
+        return result.error();
+    return unique;
+}
+
 Result<void> AudioSettingsService::loadEqPreset(const QString &name) {
     const auto it = std::find_if(m_settings.eqPresets.begin(), m_settings.eqPresets.end(),
                                  [&](const auto &entry) { return entry.name == name; });

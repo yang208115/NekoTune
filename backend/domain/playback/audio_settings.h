@@ -14,7 +14,7 @@
 
 namespace nekotune {
 using audio::EqualizerFrequencies;
-inline constexpr std::size_t MaxEqPresets = 8;
+inline constexpr std::size_t MaxEqPresets = 24;
 inline constexpr qsizetype MaxEqPresetName = 80;
 enum class TransitionStrategy { Normal, Gapless, Crossfade };
 struct BackendCapabilities {

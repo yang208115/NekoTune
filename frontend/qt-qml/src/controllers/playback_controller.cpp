@@ -196,6 +196,15 @@ void PlaybackController::importEqualizerPreset(const QString &name, const QStrin
          }, false);
 }
 
+void PlaybackController::saveEqualizerPreset(const QString &name, bool overwrite) {
+    send("player.save_equalizer_preset", {{"name", name}, {"overwrite", overwrite}},
+         [this](const QJsonObject &data, const QString &error) {
+             if (error.isEmpty())
+                 apply(data);
+             emit equalizerSaveFinished(data.value("saved_name").toString(), error);
+         }, false);
+}
+
 void PlaybackController::exportEqualizerPreset() {
     send("player.export_equalizer_preset", {}, [this](const QJsonObject &data, const QString &error) {
         emit equalizerExportFinished(data.value("text").toString(), error);

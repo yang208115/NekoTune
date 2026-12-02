@@ -36,6 +36,7 @@ class AudioSettingsService final : public QObject {
         audio::ApoImport report;
     };
     Result<EqImportResult> importEqPreset(QString name, const QString &text);
+    Result<QString> saveEqPreset(QString name, bool overwrite = false);
     Result<void> loadEqPreset(const QString &name);
     Result<void> removeEqPreset(const QString &name);
     QString exportEqPreset() const;

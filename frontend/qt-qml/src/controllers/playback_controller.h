@@ -68,6 +68,7 @@ class PlaybackController final : public FeatureController {
     Q_INVOKABLE void editParametricEqualizer(int revision, const QVariantMap &parameters);
     Q_INVOKABLE QVariantList equalizerResponse(const QVariantMap &parameters, int sampleRate) const;
     Q_INVOKABLE void importEqualizerPreset(const QString &name, const QString &text);
+    Q_INVOKABLE void saveEqualizerPreset(const QString &name, bool overwrite = false);
     Q_INVOKABLE void exportEqualizerPreset();
     Q_INVOKABLE void removeEqualizerPreset(const QString &name);
     Q_INVOKABLE QVariantMap readEqualizerFile(const QUrl &url) const;
@@ -95,6 +96,7 @@ class PlaybackController final : public FeatureController {
     void dspRackEditFinished(const QString &error);
     void equalizerEditFinished(int revision, const QString &error);
     void equalizerImportFinished(const QVariantMap &report, const QString &error);
+    void equalizerSaveFinished(const QString &name, const QString &error);
     void equalizerExportFinished(const QString &text, const QString &error);
     void capabilitiesChanged();
     void seeked(qint64 position, int queueId);

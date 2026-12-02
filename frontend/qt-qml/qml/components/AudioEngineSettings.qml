@@ -1086,7 +1086,7 @@ Item {
                                 id: eqColumn
                                 anchors.fill: parent
                                 anchors.margins: 14
-                                spacing: Theme.spaceMd
+                                spacing: Theme.spaceSm
 
                                 Label {
                                     Layout.fillWidth: true

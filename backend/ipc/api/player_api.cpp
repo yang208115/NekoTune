@@ -154,6 +154,25 @@ void registerPlayerApi(IpcRouter &router, ApiContext &api) {
                                           {"unsupported", qint64(report.unsupported)}, {"warnings", warnings}});
         done(success(data));
     }, true);
+    router.registerMethod("player.save_equalizer_preset", [&api](const QJsonObject &params, auto done) {
+        if (!api.audioSettings) {
+            done(error(failure("Audio settings unavailable", ErrorCode::Unavailable)));
+            return;
+        }
+        if (!params.value("name").isString()) {
+            done(error(failure("EQ preset name is required")));
+            return;
+        }
+        const auto saved = api.audioSettings->saveEqPreset(params.value("name").toString(),
+                                                            params.value("overwrite").toBool(false));
+        if (!saved) {
+            done(error(saved.error()));
+            return;
+        }
+        auto data = api.audioSettingsStatus();
+        data.insert("saved_name", saved.value());
+        done(success(data));
+    }, true);
     router.registerMethod("player.export_equalizer_preset", [&api](const auto &, auto done) {
         done(api.audioSettings ? success(QJsonObject{{"text", api.audioSettings->exportEqPreset()}})
                                : error(failure("Audio settings unavailable", ErrorCode::Unavailable)));

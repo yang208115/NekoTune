@@ -63,6 +63,7 @@ ApplicationWindow {
     property bool debugEnabled: Boolean(lyricsDebugEnabled)
     property string viewMode: "home"
     property string settingsSection: ""
+    property string audioEngineModule: ""
     property bool nowPlayingOpen: false
     property bool queueOpen: false
     property int currentPlaylist: 0
@@ -128,6 +129,10 @@ ApplicationWindow {
     // Use a QMetaMethod (not a QJSValue var property) so separate extension QQmlEngines can call it on Qt 6.12+.
     function navigate(id) {
         root.navigateTo(id, 0)
+    }
+    function openAudioModule(moduleId) {
+        audioEngineModule = moduleId || "dsp_rack"
+        navigate("audio_engine")
     }
     function navigateTo(id, playlistId) {
         nowPlayingOpen = false

@@ -12,6 +12,7 @@ Item {
     signal editRequested(var song)
 
     AudioEngineSettings {
+        id: engineSettings
         anchors.fill: parent
         anchors.margins: 6
         anchors.bottomMargin: 4
@@ -19,5 +20,18 @@ Item {
         audioOutput: page.controllers.audioOutput || null
         translator: page.translator
         connected: page.transport.connected
+        Component.onCompleted: {
+            if (page.shell && page.shell.audioEngineModule)
+                activeModule = page.shell.audioEngineModule
+        }
+    }
+
+    Connections {
+        target: page.shell
+        ignoreUnknownSignals: true
+        function onAudioEngineModuleChanged() {
+            if (page.shell && page.shell.audioEngineModule)
+                engineSettings.activeModule = page.shell.audioEngineModule
+        }
     }
 }

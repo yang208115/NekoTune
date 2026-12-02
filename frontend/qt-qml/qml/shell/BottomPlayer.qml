@@ -16,6 +16,9 @@ Item {
     property string addError: ""
     readonly property int leftWidth: shell.width < 1200 ? 204 : 248
     readonly property int rightWidth: shell.width < 1200 ? 160 : 220
+    readonly property int compactBtnWidth: shell.width < 1200 ? 26 : 30
+    readonly property bool eqSupported: Boolean(bar.controller && bar.controller.audioSettings && bar.controller.audioSettings.equalizer_supported !== false)
+    readonly property bool eqEnabled: Boolean(bar.controller && bar.controller.audioSettings && bar.controller.audioSettings.equalizer && bar.controller.audioSettings.equalizer.enabled)
     readonly property var playlists: shell.app && shell.app.playlists ? shell.app.playlists : null
     readonly property string coverUrl: String(shell.song.cover_url || "")
     Layout.fillWidth: true
@@ -200,17 +203,35 @@ Item {
             id: viewControls
             anchors.right: parent.right; anchors.bottom: parent.bottom
             width: implicitWidth
-            spacing: Theme.spaceXs
+            spacing: bar.shell.width < 1200 ? 2 : Theme.spaceXs
             AudioOutputButton {
-                implicitHeight: 28
+                implicitWidth: bar.compactBtnWidth; implicitHeight: 28
                 controller: bar.shell.app ? bar.shell.app.audioOutput || null : null
                 translator: bar.translator; connected: bar.shell.transport.connected
+            }
+            IconButton {
+                id: equalizerQuickButton
+                objectName: "equalizerQuickButton"
+                kind: "audio_engine"
+                cornerRadius: Theme.radiusFull
+                implicitWidth: bar.compactBtnWidth; implicitHeight: 28
+                iconSize: 16
+                glyphColor: bar.eqEnabled ? Theme.accentPrimary : Theme.textMuted
+                fillColor: bar.eqEnabled ? Theme.glassSurfaceActive : "transparent"
+                enabled: bar.shell.transport.connected
+                tooltipText: bar.t(bar.eqEnabled ? "audio_eq_quick_on" : "audio_eq_quick_off")
+                onClicked: {
+                    if (bar.shell && typeof bar.shell.openAudioModule === "function")
+                        bar.shell.openAudioModule("equalizer")
+                    else if (bar.shell && typeof bar.shell.navigate === "function")
+                        bar.shell.navigate("audio_engine")
+                }
             }
             IconButton {
                 id: windowModesButton
                 objectName: "windowModesButton"
                 kind: "mini"; cornerRadius: Theme.radiusFull; tooltipText: bar.t("window_modes")
-                implicitWidth: 32; implicitHeight: 28
+                implicitWidth: bar.compactBtnWidth; implicitHeight: 28
                 visible: Boolean(bar.shell.windowModes)
                 onClicked: windowModesMenu.openAt(windowModesButton)
             }
@@ -231,7 +252,7 @@ Item {
             }
             IconButton {
                 objectName: "nowPlayingButton"
-                implicitHeight: 28; cornerRadius: Theme.radiusFull
+                implicitWidth: bar.compactBtnWidth; implicitHeight: 28; cornerRadius: Theme.radiusFull
                 kind: "lyrics"; tooltipText: bar.t("now_playing")
                 glyphColor: bar.shell.nowPlayingOpen ? Theme.accentPrimary : Theme.textMuted
                 enabled: bar.shell.hasSong
@@ -242,7 +263,7 @@ Item {
                 objectName: "queueToggleButton"
                 hoverEnabled: true
                 implicitHeight: 28
-                implicitWidth: queueContent.implicitWidth + Theme.spaceSm * 2
+                implicitWidth: queueContent.implicitWidth + (bar.shell.width < 1200 ? 6 : Theme.spaceSm) * 2
                 Accessible.role: Accessible.Button
                 Accessible.name: bar.t("queue") + " (" + bar.shell.queue.length + ")"
                 ToolTip.visible: hovered && ToolTip.text.length > 0

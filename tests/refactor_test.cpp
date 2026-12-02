@@ -1293,7 +1293,7 @@ class RefactorTest final : public QObject {
                 QCOMPARE(transport->mapToScene(QPointF(transport->width() / 2, 0)).x(), width / 2.0);
                 const QRectF bounds(0, 0, secondary->width(), secondary->height());
                 QList<QRectF> controlRects;
-                for (const QString name : {"volumeMuteButton", "volumeSlider", "audioOutputButton", "nowPlayingButton", "queueToggleButton"}) {
+                for (const QString name : {"volumeMuteButton", "volumeSlider", "audioOutputButton", "equalizerQuickButton", "nowPlayingButton", "queueToggleButton"}) {
                     auto *control = secondary->findChild<QQuickItem *>(name);
                     QVERIFY2(control, qPrintable(name));
                     const QRectF rect(control->mapToItem(secondary, QPointF()), control->size());
@@ -1313,6 +1313,12 @@ class RefactorTest final : public QObject {
                 QTRY_VERIFY(!drawer->isVisible());
             }
         }
+        auto *eqQuick = secondary->findChild<QQuickItem *>("equalizerQuickButton");
+        QVERIFY(eqQuick);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          eqQuick->mapToScene(QPointF(eqQuick->width() / 2, eqQuick->height() / 2)).toPoint());
+        QTRY_COMPARE(window->property("viewMode").toString(), QString("audio_engine"));
+        QTRY_COMPARE(window->property("audioEngineModule").toString(), QString("equalizer"));
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         runtime.stop();
     }

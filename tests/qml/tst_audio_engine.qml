@@ -111,9 +111,12 @@ Rectangle {
         property var previews: []
         property var commits: []
         property var importRequest: ({})
+        property var saveRequest: ({})
+        property string removedPreset: ""
         property bool rejectEdit: false
         signal equalizerEditFinished(int revision, string error)
         signal equalizerImportFinished(var report, string error)
+        signal equalizerSaveFinished(string name, string error)
         signal equalizerExportFinished(string text, string error)
         function setEqualizer(settings) {
             requestedEq = settings
@@ -139,6 +142,30 @@ Rectangle {
             importRequest = {name: name, text: text}
             equalizerImportFinished({name: name + " (2)", bands: 1, preamp: true, skipped: 1, unsupported: 1,
                                      warnings: [{line: 2, reason: "unsupported"}]}, "")
+        }
+        function saveEqualizerPreset(name, overwrite) {
+            saveRequest = {name: name, overwrite: Boolean(overwrite)}
+            const list = (audioSettings.eq_presets || []).slice()
+            const current = audioSettings.equalizer.parametric
+            let savedName = name
+            if (overwrite) {
+                const idx = list.findIndex(p => String(p.name).toLowerCase() === name.toLowerCase())
+                if (idx >= 0) {
+                    savedName = list[idx].name
+                    list[idx] = {name: savedName, preamp_db: current.preamp_db, bands: current.bands}
+                } else {
+                    list.push({name: savedName, preamp_db: current.preamp_db, bands: current.bands})
+                }
+            } else {
+                list.push({name: savedName, preamp_db: current.preamp_db, bands: current.bands})
+            }
+            audioSettings = Object.assign({}, audioSettings, {eq_presets: list})
+            equalizerSaveFinished(savedName, "")
+        }
+        function removeEqualizerPreset(name) {
+            removedPreset = name
+            const list = (audioSettings.eq_presets || []).filter(p => p.name !== name)
+            audioSettings = Object.assign({}, audioSettings, {eq_presets: list})
         }
         function exportEqualizerPreset() { equalizerExportFinished("Preamp: -2 dB\n", "") }
         function setCrossfade(seconds) { requestedFade = seconds }
@@ -226,12 +253,15 @@ Rectangle {
             audio.requestedExtension = ({})
             audio.convolutionRequest = ({}); audio.fileRequest = ""; audio.pendingConvolution = null
             audio.convolutionEditFinished("")
-            audio.previews = []; audio.commits = []; audio.importRequest = ({}); audio.rejectEdit = false
+            audio.previews = []; audio.commits = []; audio.importRequest = ({}); audio.saveRequest = ({}); audio.removedPreset = ""; audio.rejectEdit = false
             const editor = findChild(panel, "parametricEqEditor")
             editor.undoStacks = [[], []]; editor.redoStacks = [[], []]; editor.slots = [null, null]
             editor.activeSlot = 0; editor.selectedBand = 0; editor.errorText = ""
-            editor.chainExpanded = false; editor.activeSimpleTone = ""; editor.activePresetLabel = ""
-            editor.simpleToneIntensity = 1.0; editor.bypassHeld = false
+            editor.chainExpanded = false; editor.activePresetLabel = ""; editor.activePresetKey = ""
+            editor.presetBaseBands = null; editor.simpleToneIntensity = 1.0; editor.bypassHeld = false
+            editor.builtinCategory = "all"; editor.userChoseMode = false; editor.viewMode = "parametric"
+            editor.saveBusy = false; editor.saveErrorText = ""; editor.revision = 0; editor.commitCallbacks = ({})
+            editor.draft = null; editor.dragStart = null; editor.sliderDragStart = null; editor.wheelCommitStart = null
             waitForRendering(panel)
         }
         function showSignalPath() {
@@ -356,6 +386,15 @@ Rectangle {
                 }
                 selectModule("equalizer")
                 const editor = findChild(panel, "parametricEqEditor")
+                editor.switchViewMode("graphic10")
+                waitForRendering(panel)
+                for (const name of ["graphicEqPreviewPlot", "graphicEqFaders", "parametricEqPreamp", "parametricEqSavePreset"]) {
+                    const control = findChild(editor, name)
+                    const point = control.mapToItem(panel, 0, 0)
+                    verify(point.x >= 0 && point.x + control.width <= panel.width + 1)
+                }
+                editor.switchViewMode("parametric")
+                waitForRendering(panel)
                 for (const name of ["parametricEqPlot", "parametricEqPreamp", "parametricEqAdd", "parametricEqResetStandard"]) {
                     const control = findChild(editor, name)
                     const point = control.mapToItem(panel, 0, 0)
@@ -651,7 +690,8 @@ Rectangle {
                 for (const name of ["parametricEqPlot", "parametricEqFrequency", "parametricEqType", "parametricEqBandEnabled"]) {
                     const control = findChild(editor, name)
                     const position = control.mapToItem(editor, 0, 0)
-                    verify(position.x >= 0 && position.x + control.width <= editor.width + 1)
+                    verify(position.x >= 0 && position.x + control.width <= editor.width + 1,
+                           name + " out of bounds: " + JSON.stringify({x: position.x, w: control.width, editorW: editor.width}))
                 }
                 const screenshot = scene.fixtures.screenshotPath("parametric-eq-" + locale)
                 if (screenshot) grabImage(scene).save(screenshot)
@@ -703,27 +743,35 @@ Rectangle {
             compare(editor.working.bands.length, 31)
             verify(!findChild(editor, "parametricEqAdd").enabled)
         }
-        function test_quickTonesIntensityHoldBypassAndCollapsibleChain() {
+        function test_intensityHoldBypassAndCollapsibleChain() {
             scene.height = 1100
+            const vocalGains = Array(31).fill(0)
+            vocalGains[17] = 3.0
+            const presets = [
+                {id: "flat", category: "style", gains: Array(31).fill(0)},
+                {id: "vocal", category: "style", gains: vocalGains}
+            ]
+            audio.audioSettings = Object.assign({}, audio.audioSettings,
+                scene.fixtures.jsonRoundTrip({sample_rate: 48000, builtin_eq_presets: presets}))
             selectModule("equalizer")
             const editor = findChild(panel, "parametricEqEditor")
             tryVerify(() => editor.visible)
+            editor.switchViewMode("graphic10")
             waitForRendering(panel)
             verify(!editor.chainExpanded)
 
-            const toneVocal = findChild(editor, "parametricEqTone_vocal")
-            scrollToItem(toneVocal)
-            mouseClick(toneVocal)
-            compare(editor.activeSimpleTone, "vocal")
-            compare(editor.working.bands.length, 31)
-            compare(editor.working.bands[17].gain_db, 1.7)
-            compare(findChild(editor, "parametricEqCurrentPresetLabel").text, editor.t("audio_eq_tone_vocal"))
+            const picker = findChild(editor, "parametricEqBuiltinPreset")
+            picker.activated(1)
+            compare(editor.viewMode, "graphic10")
+            compare(editor.working.bands.length, 10)
+            compare(editor.working.bands[5].gain_db, 3.0)
+            compare(findChild(editor, "parametricEqCurrentPresetLabel").text, editor.t("audio_eq_vocal"))
 
             const toneMore = findChild(editor, "parametricEqToneMore")
             scrollToItem(toneMore)
             mouseClick(toneMore)
             compare(Math.round(editor.simpleToneIntensity * 100), 110)
-            verify(editor.working.bands[17].gain_db > 1.7)
+            verify(editor.working.bands[5].gain_db > 3.0)
 
             const toneLess = findChild(editor, "parametricEqToneLess")
             scrollToItem(toneLess)
@@ -738,14 +786,13 @@ Rectangle {
             compare(audio.previews[audio.previews.length - 1].bands.length, 0)
             mouseRelease(hold)
             verify(!editor.bypassHeld)
-            compare(audio.previews[audio.previews.length - 1].bands.length, 31)
+            compare(audio.previews[audio.previews.length - 1].bands.length, 10)
 
-            const toneFlat = findChild(editor, "parametricEqTone_flat")
-            scrollToItem(toneFlat)
-            mouseClick(toneFlat)
-            compare(editor.activeSimpleTone, "flat")
-            compare(editor.working.bands[17].gain_db, 0)
+            picker.activated(0)
+            compare(editor.working.bands[5].gain_db, 0)
 
+            editor.switchViewMode("parametric")
+            waitForRendering(panel)
             const toggle = findChild(editor, "parametricEqChainToggle")
             scrollToItem(toggle)
             mouseClick(toggle)
@@ -778,9 +825,10 @@ Rectangle {
             const catTarget = findChild(editor, "parametricEqBuiltinCat_target")
             scrollToItem(catTarget)
             mouseClick(catTarget)
-            compare(editor.filteredBuiltinPresets.length, 1)
-            compare(editor.filteredBuiltinPresets[0].id, "harman_2018")
+            compare(editor.unifiedPresets.length, 1)
+            compare(editor.unifiedPresets[0].id, "harman_2018")
             findChild(editor, "parametricEqBuiltinPreset").activated(0)
+            compare(editor.viewMode, "graphic31")
             compare(editor.working.bands.length, 31)
             compare(editor.working.bands[17].gain_db, 1.5)
 
@@ -798,13 +846,141 @@ Rectangle {
             const catUtility = findChild(editor, "parametricEqBuiltinCat_utility")
             scrollToItem(catUtility)
             mouseClick(catUtility)
-            compare(editor.filteredBuiltinPresets.length, 1)
-            compare(editor.filteredBuiltinPresets[0].id, "sub_cleanup")
+            compare(editor.unifiedPresets.length, 1)
+            compare(editor.unifiedPresets[0].id, "sub_cleanup")
             scrollToItem(applyBuiltin)
             mouseClick(applyBuiltin)
+            compare(editor.viewMode, "parametric")
             compare(editor.working.bands.length, 2)
             compare(editor.working.bands[0].type, "high_pass")
             compare(editor.working.bands[1].gain_db, 1.5)
+        }
+        function test_graphicFadersDragDoubleClickResetAndModeSwitch() {
+            scene.height = 720
+            const flat31 = Array.from({length: 31}, (_, i) => ({
+                type: "peaking",
+                frequency_hz: [20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,630,800,1000,1250,1600,2000,2500,3150,4000,5000,6300,8000,10000,12500,16000,20000][i],
+                gain_db: 0, q: 4.32, enabled: true
+            }))
+            audio.audioSettings = Object.assign({}, audio.audioSettings, {
+                sample_rate: 48000,
+                equalizer: {enabled: true, mode: "parametric", auto_headroom: true, preamp_db: 0, gains: Array(31).fill(0),
+                            parametric: {preamp_db: 0, auto_headroom: true, bands: flat31}}
+            })
+            selectModule("equalizer")
+            const editor = findChild(panel, "parametricEqEditor")
+            tryVerify(() => editor.visible)
+            compare(editor.viewMode, "graphic10")
+            waitForRendering(panel)
+
+            const faderHit0 = findChild(editor, "graphicEqFaderHit_0")
+            verify(faderHit0 !== null)
+            scrollToItem(faderHit0)
+            const fx = Math.round(faderHit0.width / 2)
+            mousePress(faderHit0, fx, Math.round(faderHit0.height * 0.25))
+            mouseMove(faderHit0, fx, Math.round(faderHit0.height * 0.20))
+            mouseRelease(faderHit0, fx, Math.round(faderHit0.height * 0.20))
+            compare(editor.working.bands.length, 10)
+            verify(editor.working.bands[0].gain_db > 4.0)
+
+            mouseDoubleClickSequence(faderHit0, fx, Math.round(faderHit0.height * 0.5))
+            compare(editor.working.bands[0].gain_db, 0)
+
+            const mode31 = findChild(editor, "parametricEqMode_graphic31")
+            scrollToItem(mode31)
+            mouseClick(mode31)
+            compare(editor.viewMode, "graphic31")
+            compare(editor.working.bands.length, 31)
+
+            const modeParam = findChild(editor, "parametricEqMode_parametric")
+            scrollToItem(modeParam)
+            mouseClick(modeParam)
+            compare(editor.viewMode, "parametric")
+            compare(editor.working.bands.length, 5)
+        }
+        function test_autoEnableEqOnEditWhenDisabled() {
+            scene.height = 1200
+            audio.audioSettings = Object.assign({}, audio.audioSettings, {
+                sample_rate: 48000,
+                equalizer: {enabled: false, mode: "parametric", auto_headroom: true, preamp_db: 0, gains: Array(31).fill(0),
+                            parametric: {preamp_db: 0, auto_headroom: true, bands: Array.from({length: 10}, (_, i) => ({
+                                type: "peaking", frequency_hz: [31,63,125,250,500,1000,2000,4000,8000,16000][i], gain_db: 0, q: 1.41, enabled: true
+                            }))}}
+            })
+            selectModule("equalizer")
+            const editor = findChild(panel, "parametricEqEditor")
+            tryVerify(() => editor.visible)
+            const banner = findChild(editor, "parametricEqOffBanner")
+            verify(banner.visible)
+
+            const faderHit2 = findChild(editor, "graphicEqFaderHit_2")
+            mousePress(faderHit2, Math.round(faderHit2.width / 2), Math.round(faderHit2.height * 0.25))
+            mouseRelease(faderHit2, Math.round(faderHit2.width / 2), Math.round(faderHit2.height * 0.25))
+            compare(audio.requestedEq.enabled, true)
+            verify(!banner.visible)
+        }
+        function test_savePresetDialogAndDelete() {
+            scene.height = 1200
+            const editor = openProfessional()
+            mouseClick(findChild(editor, "parametricEqSavePreset"))
+            const dialog = findChild(editor, "parametricEqSaveDialog")
+            tryVerify(() => dialog.visible)
+            const nameInput = findChild(dialog.contentItem, "parametricEqSaveName")
+            nameInput.text = "Warm Club"
+            mouseClick(findChild(dialog.contentItem, "parametricEqSaveConfirm"))
+            compare(audio.saveRequest.name, "Warm Club")
+            compare(audio.saveRequest.overwrite, false)
+            tryVerify(() => !dialog.visible)
+            compare(audio.audioSettings.eq_presets.length, 1)
+            compare(findChild(editor, "parametricEqCurrentPresetLabel").text, "Warm Club")
+
+            // Overwrite hint & overwrite = true on duplicate name
+            mouseClick(findChild(editor, "parametricEqSavePreset"))
+            tryVerify(() => dialog.visible)
+            nameInput.text = "warm club"
+            verify(dialog.duplicateExists)
+            mouseClick(findChild(dialog.contentItem, "parametricEqSaveConfirm"))
+            compare(audio.saveRequest.overwrite, true)
+            compare(audio.audioSettings.eq_presets.length, 1)
+
+            // Filter by Saved and delete
+            mouseClick(findChild(editor, "parametricEqBuiltinCat_saved"))
+            const picker = findChild(editor, "parametricEqBuiltinPreset")
+            compare(picker.count, 1)
+            picker.currentIndex = 0
+            mouseClick(findChild(editor, "parametricEqDeletePreset"))
+            tryVerify(() => editor.deletion.visible)
+            editor.deletion.confirmed()
+            compare(audio.removedPreset, "Warm Club")
+            compare(audio.audioSettings.eq_presets.length, 0)
+        }
+        function test_parametricCanvasGestures() {
+            const editor = openProfessional()
+            const plot = findChild(editor, "parametricEqPlot")
+            // Double-click empty area adds a peaking band
+            const addX = Math.round(plot.xAt(250)), addY = Math.round(plot.yAt(-3))
+            mouseDoubleClickSequence(plot, addX, addY)
+            compare(editor.working.bands.length, 2)
+            compare(editor.selectedBand, 1)
+
+            // Double-click node resets its gain to 0
+            const node0X = Math.round(plot.xAt(1000)), node0Y = Math.round(plot.yAt(4))
+            mouseDoubleClickSequence(plot, node0X, node0Y)
+            compare(editor.working.bands[0].gain_db, 0)
+
+            // Shift+drag locks frequency while changing gain
+            const zeroY = Math.round(plot.yAt(0))
+            mousePress(plot, node0X, zeroY, Qt.LeftButton, Qt.ShiftModifier)
+            mouseMove(plot, node0X + 60, zeroY - 25, 0, Qt.ShiftModifier)
+            mouseRelease(plot, node0X + 60, zeroY - 25, Qt.LeftButton, Qt.ShiftModifier)
+            compare(editor.working.bands[0].frequency_hz, 1000)
+            verify(editor.working.bands[0].gain_db > 0)
+
+            // Wheel over node adjusts Q
+            const prevQ = editor.working.bands[0].q
+            const curNodeY = Math.round(plot.yAt(editor.working.bands[0].gain_db))
+            mouseWheel(plot, node0X, curNodeY, 0, 120)
+            verify(editor.working.bands[0].q > prevQ)
         }
         function test_parametricNumbersABAndFailedCommit() {
             const editor = openProfessional()
