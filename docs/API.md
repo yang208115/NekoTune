@@ -218,6 +218,21 @@ Linux MPRIS 的 `Rate` 为只读实际速度，变化发送 `PropertiesChanged`�
 - `player.export_equalizer_preset` 返回 `data.text`，内容为当前模式的前级增益和滤波器。自动余量是播放器设置。
 - `player.load_equalizer_preset` 与 `player.remove_equalizer_preset` 接收已保存的 `name`。已保存的预设通过 `audio_settings.eq_presets` 返回，最多 8 套。
 
+DSP 机架通过 `player.set_dsp_rack` 保存顺序或局部模块参数，响应和事件通过 `audio_settings.effects` 返回已确认设置。旧配置载入时四个模块默认关闭。`effects_supported` 表示当前后端可运行机架，Qt 后端保留所存配置。`compressor_gain_reduction_db` 为读取状态时最近一个输出回调的正值峰值压缩量，取补偿增益和并联混合前的湿声包络。
+
+```json
+{"order":["equalizer","compressor","crossfeed","stereo_field","channel_matrix"],"compressor":{"enabled":true,"threshold_db":-24,"ratio":4,"attack_ms":10,"release_ms":100,"knee_db":6,"makeup_db":2,"mix":0.8}}
+```
+
+| 模块 | 参数和范围 |
+| --- | --- |
+| `compressor` | `threshold_db` −60～0 dB，`ratio` 1～20，`attack_ms` 0.1～200 ms，`release_ms` 5～2000 ms，`knee_db` 0～24 dB，`makeup_db` −12～24 dB，`mix` 0～1 |
+| `crossfeed` | `amount` 0～1，`cutoff_hz` 20～20000 Hz，实际截止频率受输出奈奎斯特上限约束 |
+| `stereo_field` | `width` 0～2，`mid_db` 和 `side_db` −12～12 dB |
+| `channel_matrix` | 布尔值 `mono`、`swap`、`mute_l`、`mute_r`、`invert_l`、`invert_r`。单声道取左右平均，静音和相位反转作用于矩阵输出 |
+
+带 `order` 的请求须包含五个唯一模块标识。每个模块含布尔值 `enabled`，更改 EQ 开关仍走 `player.set_equalizer`。
+
 实际能力来自运行中的后端，可能因受控回退而不同于保存的偏好；输出采样率为 0 时各频段暂不可用。FFmpeg 当前仅支持原速，`playback_rate_supported` 为 false，不改写已存储的倍速值。手动切歌不使用 Crossfade；预加载不发布 `player.track_changed`，边界到达才提交选择、更新播放次数和歌词。
 
 `audio_settings` 还包含以下响度字段，设置、歌曲切换、后端回退和分析进度均通过 `player.audio_settings_changed` 同步：

@@ -145,10 +145,12 @@ class TransitionAudio : public TestAudioBackend {
     qint64 clock = 0;
     bool preloading = false;
     EqualizerSettings currentEq;
+    audio::EffectsRackSettings currentRack;
     TransitionAudio() { rateSupported = false; }
     QString backendName() const override { return name; }
     BackendCapabilities backendCapabilities() const override { return {true, true, true}; }
     void setEqualizer(const EqualizerSettings &settings) override { currentEq = settings; }
+    void setEffectsRack(const audio::EffectsRackSettings &settings) override { currentRack = settings; }
     int outputSampleRate() const override { return 48000; }
     void setSource(const QUrl &value) override {
         url = value;
@@ -938,6 +940,62 @@ class AudioPipelineTest : public QObject {
         QVERIFY(playback.currentEq.gains == legacy.equalizer.gains);
         QCOMPARE(playback.currentEq.preampDb, legacy.equalizer.preampDb);
         QVERIFY(playback.currentEq.parametric);
+    }
+    void dspRackSettingsRoundTripAndRollback() {
+        const auto legacy = parseAudioSettings({{"equalizer", QJsonObject{{"enabled", true}, {"preamp_db", -2}}}});
+        QVERIFY(legacy);
+        QVERIFY(legacy.value().effectsRack == audio::EffectsRackSettings{});
+        const QJsonArray order{"channel_matrix", "compressor", "equalizer", "crossfeed", "stereo_field"};
+        const QJsonObject effects{{"order", order},
+                                  {"compressor", QJsonObject{{"enabled", true}, {"threshold_db", -24.5}, {"ratio", 4}}},
+                                  {"crossfeed", QJsonObject{{"enabled", true}, {"amount", .6}, {"cutoff_hz", 900}}},
+                                  {"stereo_field", QJsonObject{{"enabled", true}, {"width", 1.4}, {"side_db", -2}}},
+                                  {"channel_matrix", QJsonObject{{"enabled", true}, {"swap", true}, {"mute_l", true}}}};
+        const auto edited = parseAudioSettings({{"effects", effects}}, legacy.value());
+        QVERIFY(edited);
+        QVERIFY(edited.value().equalizer == legacy.value().equalizer);
+        QCOMPARE(edited.value().effectsRack.effects.compressor.thresholdDb, -24.5);
+        QCOMPARE(edited.value().effectsRack.effects.compressor.attackMs, 10.);
+        QCOMPARE(edited.value().effectsRack.order.front(), audio::RackEffect::ChannelMatrix);
+        const auto saved = audioSettingsJson(edited.value());
+        const auto reloaded = parseAudioSettings(saved);
+        QVERIFY(reloaded && reloaded.value() == edited.value());
+        QVERIFY(saved.value("effects").toObject().value("order").toArray() == order);
+
+        for (const auto &bad : {QJsonObject{{"order", QJsonArray{"equalizer"}}},
+                                QJsonObject{{"order", QJsonArray{"compressor", "compressor", "equalizer", "crossfeed", "stereo_field"}}},
+                                QJsonObject{{"compressor", QJsonObject{{"mix", 2}}}},
+                                QJsonObject{{"crossfeed", QJsonObject{{"cutoff", 700}}}},
+                                QJsonObject{{"compressor_enabled", true}},
+                                QJsonObject{{"channel_matrix", QJsonObject{{"enabled", 1}}}}}) {
+            QVERIFY(!parseAudioSettings({{"effects", bad}}, edited.value()));
+        }
+
+        QTemporaryDir directory;
+        StoreFixture store(directory.filePath("rack.db"));
+        QueueService queue(store.queueRepo, store.songRepo, store.db);
+        TransitionAudio playback;
+        PlayerEngine player(playback, queue);
+        AudioSettings persisted;
+        bool allowSave = false;
+        AudioSettingsService service(playback, player, legacy.value(), [&](const AudioSettings &settings) {
+            if (!allowSave)
+                return false;
+            persisted = settings;
+            return true;
+        });
+        QVERIFY(!service.update(edited.value()));
+        QVERIFY(playback.currentRack == legacy.value().effectsRack && service.settings() == legacy.value());
+        allowSave = true;
+        QVERIFY(service.update(edited.value()));
+        QVERIFY(playback.currentRack == edited.value().effectsRack);
+        QVERIFY(persisted == edited.value());
+        const auto partial = parseAudioSettings({{"effects", QJsonObject{{"stereo_field", QJsonObject{{"width", .75}}}}}},
+                                                service.settings());
+        QVERIFY(partial);
+        QCOMPARE(partial.value().effectsRack.effects.stereoField.width, .75);
+        QVERIFY(partial.value().effectsRack.effects.channelMatrix == persisted.effectsRack.effects.channelMatrix);
+        QVERIFY(partial.value().effectsRack.order == persisted.effectsRack.order);
     }
     void settingsPersistenceFailureAndRestartPreference() {
         QTemporaryDir dir;

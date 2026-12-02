@@ -20,6 +20,7 @@ bool PullAudioStream::prepare(int rate, std::size_t capacity, std::size_t output
     m_tailSubmitted = false;
     m_generation = generation;
     m_playing = m_inputEnded = m_drained = false;
+    m_gainReduction.store(0, std::memory_order_relaxed);
     m_audible = m_underruns = m_captureRead = m_captureWrite = 0;
     return true;
 }
@@ -77,6 +78,7 @@ bool PullAudioStream::pull(std::span<float> output) noexcept {
     const auto playedBefore = m_played;
     const auto submittedBefore = m_submitted;
     const bool wasDrained = drained();
+    float peakReduction = 0;
     while (output.size() >= 2) {
         const auto frames = std::min(output.size() / 2, BlockFrames);
         auto block = output.first(frames * 2);
@@ -99,6 +101,7 @@ bool PullAudioStream::pull(std::span<float> output) noexcept {
             }
             if (valid) {
                 m_dsp.processBlock(block, 0, valid);
+                peakReduction = std::max(peakReduction, m_dsp.gainReductionDb());
                 // Fade in audible samples after a disruptive seek/device reopen.
                 for (std::size_t i = 0; m_fadeIn && i < valid; ++i) {
                     const auto frame = m_submitted + i;
@@ -124,6 +127,7 @@ bool PullAudioStream::pull(std::span<float> output) noexcept {
     }
     if (!output.empty())
         output.front() = 0;
+    m_gainReduction.store(peakReduction, std::memory_order_relaxed);
     m_audible.store(m_played, std::memory_order_release);
     const bool justDrained = !wasDrained && m_tailSubmitted && m_played == m_submitted;
     if (justDrained)

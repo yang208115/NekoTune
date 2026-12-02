@@ -5,7 +5,8 @@
 #include <vector>
 namespace nekotune {
 namespace audio { struct RackSettings; }
-audio::RackSettings playbackRackSettings(const EqualizerSettings &settings);
+audio::RackSettings playbackRackSettings(const EqualizerSettings &settings,
+                                         const audio::EffectsRackSettings &effects = {});
 // Per-source gain precedes mixing; the shared EQ and limiter remain after mixing.
 class PcmGainEnvelope final {
   public:
@@ -21,7 +22,7 @@ class PcmDsp final {
     enum class LatencyOutput { TrimPriming, IncludePriming };
     explicit PcmDsp(int sampleRate, LatencyOutput mode = LatencyOutput::TrimPriming);
     ~PcmDsp();
-    void setSettings(const EqualizerSettings &settings);
+    void setSettings(const EqualizerSettings &settings, const audio::EffectsRackSettings &effects = {});
     std::vector<float> process(std::span<const float> samples);
     std::vector<float> finish();
     std::span<const float> processInPlace(std::span<float> samples);

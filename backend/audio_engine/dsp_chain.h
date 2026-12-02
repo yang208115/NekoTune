@@ -1,5 +1,6 @@
 #pragma once
 
+#include "audio_engine/effect_settings.h"
 #include "audio_engine/equalizer.h"
 
 #include <array>
@@ -26,13 +27,14 @@ class IDspModule {
     virtual std::size_t latencyFrames() const noexcept = 0;
 };
 
-inline constexpr std::size_t MaxEffects = 8;
-inline constexpr std::uint32_t EqualizerEffect = 1;
+inline constexpr std::size_t MaxEffects = 12;
+inline constexpr std::uint32_t EqualizerEffect = effectBit(RackEffect::Equalizer);
 
 struct RackSettings {
-    // Slot 0 is the EQ. Additional slots follow registration order.
-    std::array<unsigned, MaxEffects> order{0, 1, 2, 3, 4, 5, 6, 7};
+    // Slot 0 is the EQ, slots 1–7 are external, and slots 8–11 are built-ins.
+    std::array<unsigned, MaxEffects> order{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
     std::uint32_t enabledEffects = 0;
+    EffectSettings effects;
     bool limiterEnabled = false;
     bool meterEnabled = false;
     bool autoHeadroom = true;
@@ -66,6 +68,8 @@ class DspChain final : public IDspModule {
 
     // Most recent block's peak, read from any thread. Metering leaves PCM intact.
     float peakLevel() const noexcept;
+    // Peak linked compression in the most recent block, before makeup and parallel mixing.
+    float gainReductionDb() const noexcept;
     // Cumulative coefficient designs on the render thread, useful for profiling.
     std::uint64_t eqCoefficientDesigns() const noexcept;
 

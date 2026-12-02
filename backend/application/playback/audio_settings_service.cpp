@@ -19,6 +19,7 @@ AudioSettingsService::AudioSettingsService(IPlaybackBackend &backend, PlayerEngi
     initializeParametric(m_settings.equalizer, sampleRate());
     m_player.setCrossfadeSeconds(m_settings.crossfadeSeconds);
     m_backend.setEqualizer(m_settings.equalizer);
+    m_backend.setEffectsRack(m_settings.effectsRack);
     m_backend.setReplayGain(m_settings.replayGain);
     m_eqPreviewTimer.setSingleShot(true);
     m_eqPreviewTimer.setInterval(600);
@@ -41,12 +42,15 @@ Result<void> AudioSettingsService::update(AudioSettings settings) {
         return failure("Unable to save audio settings", ErrorCode::Storage);
     }
     const bool equalizerChanged = m_eqPreview || settings.equalizer != m_settings.equalizer;
+    const bool rackChanged = settings.effectsRack != m_settings.effectsRack;
     m_eqPreview.reset();
     m_eqPreviewTimer.stop();
     m_settings = std::move(settings);
     m_player.setCrossfadeSeconds(m_settings.crossfadeSeconds);
     if (equalizerChanged)
         m_backend.setEqualizer(m_settings.equalizer);
+    if (rackChanged)
+        m_backend.setEffectsRack(m_settings.effectsRack);
     m_backend.setReplayGain(m_settings.replayGain);
     emit changed();
     return {};

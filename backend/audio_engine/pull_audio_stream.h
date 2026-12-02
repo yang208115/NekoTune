@@ -36,6 +36,9 @@ class PullAudioStream final {
     std::size_t writableFrames() const noexcept { return m_ring.writableFrames(); }
     std::size_t queuedFrames() const noexcept { return m_ring.queuedFrames(); }
     std::size_t dspLatency() const noexcept { return m_dspLatency; }
+    float gainReductionDb() const noexcept {
+        return m_playing.load(std::memory_order_acquire) ? m_gainReduction.load(std::memory_order_relaxed) : 0;
+    }
     bool inputEnded() const noexcept { return m_inputEnded.load(std::memory_order_acquire); }
     bool drained() const noexcept { return m_drained.load(std::memory_order_acquire); }
     std::uint64_t audibleFrames() const noexcept { return m_audible.load(std::memory_order_acquire); }
@@ -57,7 +60,7 @@ class PullAudioStream final {
     bool m_limiterEnabled = false, m_tailSubmitted = false;
     std::uint64_t m_generation = 0, m_submitted = 0, m_played = 0;
     std::atomic<bool> m_playing{false}, m_inputEnded{false}, m_drained{false}, m_capture{false};
-    std::atomic<float> m_volume{1};
+    std::atomic<float> m_volume{1}, m_gainReduction{0};
     std::atomic<std::uint64_t> m_audible{0}, m_underruns{0}, m_captureRead{0}, m_captureWrite{0};
     std::array<CaptureBlock, 64> m_captureQueue{};
 };

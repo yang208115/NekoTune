@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -270,10 +271,10 @@ void concurrentReorderKeepsRackCoherent() {
     first.enabledEffects = 7;
     first.preampDb = 6.020599913279624; // +6 dB, exact 2x
     auto second = first;
-    second.order = {0, 2, 1};
+    std::swap(second.order[1], second.order[2]);
     second.preampDb = 0;
     auto invalid = first;
-    invalid.order = {0, 2, 2};
+    invalid.order[1] = 2;
     check(chain.publish(first) && !chain.publish(invalid), "rack permutation validation");
 
     constexpr float dry = .15f;
@@ -411,6 +412,203 @@ void limiterProtectsInterSamplePeaks() {
     check(output.push(transient), "measure limited transient");
     output.finish();
     check(output.truePeak() < 1, "limited transient reconstructs below full scale");
+}
+
+std::vector<float> stereoConstant(std::size_t frames, float left, float right) {
+    std::vector<float> pcm(frames * 2);
+    for (std::size_t i = 0; i < frames; ++i) {
+        pcm[i * 2] = left;
+        pcm[i * 2 + 1] = right;
+    }
+    return pcm;
+}
+
+void compressorCurveEnvelopeAndLinking() {
+    RackSettings rack;
+    rack.autoHeadroom = false;
+    auto &compressor = rack.effects.compressor;
+    compressor = {true, -20, 4, .1, 5, 0, 0, 1};
+    DspChain chain;
+    chain.prepare(Rate, Block, 2);
+    check(chain.publish(rack), "publish linked compression");
+
+    const float loud = float(std::pow(10., -8. / 20));
+    auto attack = stereoConstant(1, loud, loud / 4);
+    render(chain, attack, 2);
+    check(chain.gainReductionDb() > 0 && chain.gainReductionDb() < 9, "attack rises toward the target");
+    auto loudBlock = stereoConstant(Rate / 5, loud, loud / 4);
+    render(chain, loudBlock, 2);
+    const double wantedGain = std::pow(10., -9. / 20);
+    check(std::abs(loudBlock[loudBlock.size() - 2] / loud - wantedGain) < 1e-5 &&
+              std::abs(loudBlock.back() / (loud / 4) - wantedGain) < 1e-5,
+          "4:1 compression reduces 12 dB over threshold by 9 dB on both sides");
+    check(std::abs(chain.gainReductionDb() - 9) < 1e-4, "meter reports positive peak gain reduction");
+
+    auto quiet = stereoConstant(1, .01f, 0);
+    render(chain, quiet, 2);
+    check(chain.gainReductionDb() > 8, "release retains the previous reduction");
+    quiet = stereoConstant(Rate / 5, .01f, 0);
+    render(chain, quiet, 2);
+    check(chain.gainReductionDb() < 1e-5 && quiet[quiet.size() - 2] == .01f, "below threshold unity after release");
+
+    compressor.kneeDb = 8;
+    compressor.mix = .5;
+    compressor.makeupDb = 6;
+    check(chain.publish(rack), "publish soft knee and parallel path");
+    auto knee = stereoConstant(Rate / 5, .1f, .025f);
+    render(chain, knee, 2);
+    const double kneeReduction = .75;
+    const double kneeGain = .5 + .5 * std::pow(10., (6 - kneeReduction) / 20);
+    check(std::abs(chain.gainReductionDb() - kneeReduction) < 1e-5, "knee is quadratic and meter excludes makeup and mix");
+    check(std::abs(knee.back() - .025 * kneeGain) < 1e-6, "makeup affects only the wet half of the compressor");
+}
+
+void stereoFieldPreservesOrthogonalComponents() {
+    DspChain chain;
+    chain.prepare(Rate, Block, 2);
+    RackSettings rack;
+    rack.autoHeadroom = false;
+    auto &field = rack.effects.stereoField;
+    field.enabled = true;
+    auto pcm = stereoConstant(257, .7f, -.3f);
+    const auto unchanged = pcm;
+    check(chain.publish(rack), "enable unity stereo field");
+    render(chain, pcm, 2);
+    check(pcm == unchanged, "M/S encode and decode at width 1 restore input exactly");
+
+    field.width = 0;
+    field.midDb = 6.020599913279624;
+    field.sideDb = -6.020599913279624;
+    check(chain.publish(rack), "collapse stereo and raise mid");
+    pcm = stereoConstant(Rate / 20, .7f, -.3f);
+    render(chain, pcm, 2);
+    check(std::abs(pcm[pcm.size() - 2] - .4f) < 1e-6 && pcm.back() == pcm[pcm.size() - 2],
+          "zero width leaves only independently amplified mid");
+    field.width = 2;
+    check(chain.publish(rack), "restore side using width");
+    pcm = stereoConstant(Rate / 20, .5f, -.5f);
+    render(chain, pcm, 2);
+    check(std::abs(pcm.back() + .5f) < 1e-6 && std::abs(pcm[pcm.size() - 2] - .5f) < 1e-6,
+          "anti-phase input is orthogonal to mid and width scales side gain");
+}
+
+void crossfeedLowPassSideAndChannelBlend() {
+    DspChain chain;
+    chain.prepare(Rate, Block, 2);
+    RackSettings rack;
+    rack.effects.crossfeed = {true, 1, 700};
+    check(chain.publish(rack), "enable crossfeed");
+    const auto difference = [&](double frequency) {
+        chain.reset();
+        auto tone = stereoTone(Rate / 5, frequency, .5);
+        const auto mono = tone;
+        for (std::size_t i = 1; i < tone.size(); i += 2)
+            tone[i] = 0;
+        render(chain, tone, 2);
+        double sideEnergy = 0, rightEnergy = 0;
+        for (std::size_t i = tone.size() / 2; i < tone.size(); i += 2) {
+            check(std::abs(tone[i] + tone[i + 1] - mono[i]) < 1e-6, "crossfeed preserves the mid component");
+            sideEnergy += std::pow(tone[i] - tone[i + 1], 2);
+            rightEnergy += tone[i + 1] * tone[i + 1];
+        }
+        return std::pair{sideEnergy, rightEnergy};
+    };
+    const auto low = difference(70), high = difference(7000);
+    check(high.first < low.first * .03 && high.second > low.second * 20,
+          "first-order side low-pass reduces high side energy and feeds the opposite channel");
+    chain.reset();
+    auto mono = stereoConstant(32, .4f, .4f);
+    const auto before = mono;
+    render(chain, mono, 2);
+    check(mono == before, "crossfeed leaves centered material alone from reset");
+}
+
+void channelMatrixRoutesAndCombines() {
+    DspChain chain;
+    chain.prepare(Rate, Block, 2);
+    RackSettings rack;
+    auto &matrix = rack.effects.channelMatrix;
+    const std::array examples{
+        std::tuple{ChannelMatrixSettings{.enabled = true, .mono = true}, .25f, .25f},
+        std::tuple{ChannelMatrixSettings{.enabled = true, .swap = true}, -.25f, .75f},
+        std::tuple{ChannelMatrixSettings{.enabled = true, .muteLeft = true}, 0.f, -.25f},
+        std::tuple{ChannelMatrixSettings{.enabled = true, .muteRight = true}, .75f, 0.f},
+        std::tuple{ChannelMatrixSettings{.enabled = true, .invertLeft = true}, -.75f, -.25f},
+        std::tuple{ChannelMatrixSettings{.enabled = true, .invertRight = true}, .75f, .25f},
+        std::tuple{ChannelMatrixSettings{.enabled = true, .swap = true, .muteLeft = true, .invertRight = true}, 0.f, -.75f},
+        std::tuple{ChannelMatrixSettings{.enabled = true, .mono = true, .invertLeft = true}, -.25f, .25f}
+    };
+    for (const auto &[settings, left, right] : examples) {
+        matrix = settings;
+        check(chain.publish(rack), "publish matrix route");
+        chain.reset();
+        std::array pcm{.75f, -.25f};
+        render(chain, pcm, 2);
+        check(pcm[0] == left && pcm[1] == right, "matrix produces the expected output channels");
+    }
+}
+
+void builtinsSmoothChangesReorderAndProtectOutput() {
+    DspChain chain;
+    chain.prepare(Rate, Block, 2);
+    RackSettings rack;
+    rack.autoHeadroom = false;
+    rack.effects.compressor = {true, -30, 4, .1, 5, 0, 0, 1};
+    rack.effects.channelMatrix = {.enabled = true, .muteLeft = true};
+    check(chain.publish(rack), "enable compressor before matrix");
+    auto pcm = stereoConstant(Rate / 10, .8f, .08f);
+    render(chain, pcm, 2);
+    const float rightWithPeak = pcm.back();
+    float previousLeft = pcm[pcm.size() - 2], previousRight = pcm.back();
+    const auto renderTransition = [&](std::size_t frames) {
+        auto transition = stereoConstant(frames, .8f, .08f);
+        render(chain, transition, 2);
+        for (std::size_t i = 0; i < transition.size(); i += 2) {
+            check(std::isfinite(transition[i]) && std::isfinite(transition[i + 1]), "no nonfinite signal after updates");
+            check(std::abs(transition[i] - previousLeft) < .03 && std::abs(transition[i + 1] - previousRight) < .03,
+                  "switching, changing parameters and reordering remain continuous");
+            previousLeft = transition[i];
+            previousRight = transition[i + 1];
+        }
+    };
+    std::swap(rack.order[static_cast<unsigned>(RackEffect::Compressor)], rack.order[static_cast<unsigned>(RackEffect::ChannelMatrix)]);
+    check(chain.publish(rack), "put matrix before compressor");
+    renderTransition(Rate / 10);
+    check(previousRight > rightWithPeak * 3 && previousLeft == 0, "order changes the linked detector input");
+
+    rack.effects.crossfeed.enabled = rack.effects.stereoField.enabled = true;
+    check(chain.publish(rack), "enable spatial effects");
+    renderTransition(Rate / 10);
+    for (int i = 0; i < 32; ++i) {
+        rack.effects.stereoField.width = i % 2 ? 0 : 2;
+        rack.effects.stereoField.midDb = i % 2 ? -12 : 3;
+        rack.effects.crossfeed.cutoffHz = i % 2 ? 20 : 20000;
+        rack.effects.crossfeed.amount = i % 2;
+        rack.effects.channelMatrix.invertRight = i % 2;
+        rack.effects.compressor.thresholdDb = i % 2 ? -40 : -10;
+        check(chain.publish(rack), "publish all parameters together");
+        renderTransition(224);
+    }
+    check(chain.publish({}), "turn off all built-ins");
+    renderTransition(Rate / 10);
+    check(previousLeft == .8f && previousRight == .08f && chain.gainReductionDb() == 0 && !chain.isActive(),
+          "the dry path is exact and compressor telemetry clears after disable");
+
+    RackSettings protectedRack;
+    protectedRack.autoHeadroom = false;
+    protectedRack.limiterEnabled = true;
+    protectedRack.effects.stereoField = {true, 1, 12, 0};
+    chain.prepare(Rate, Block, 2);
+    check(chain.publish(protectedRack), "run gain effects upstream of fixed protection");
+    auto loud = stereoTone(Rate / 4, 997, .8);
+    render(chain, loud, 2);
+    EbuR128 measurement;
+    check(measurement.push(loud), "measure output True Peak");
+    measurement.finish();
+    check(measurement.truePeak() > .7 && measurement.truePeak() < 1,
+          "the rear limiter contains the boosted signal");
+    protectedRack.effects.crossfeed.amount = std::numeric_limits<double>::infinity();
+    check(!chain.publish(protectedRack), "reject nonfinite parameters before publication");
 }
 
 void ringWraparoundAndGenerationIsolation() {
@@ -673,6 +871,11 @@ int main() {
         fixedLookaheadAndLimiterBypass();
         limiterProtectsInterSamplePeaks();
         loudnessUsesWeightedGatedWindows();
+        compressorCurveEnvelopeAndLinking();
+        stereoFieldPreservesOrthogonalComponents();
+        crossfeedLowPassSideAndChannelBlend();
+        channelMatrixRoutesAndCombines();
+        builtinsSmoothChangesReorderAndProtectOutput();
         ringWraparoundAndGenerationIsolation();
         ringConcurrentBlockTransfer();
         ringConcurrentGenerationChanges();

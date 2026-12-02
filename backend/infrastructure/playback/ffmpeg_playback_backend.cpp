@@ -419,7 +419,7 @@ class PcmOutputWorker final : public QObject {
         // Hardware buffering is counted separately by the callback clock.
         const auto fadeIn = streamGeneration || seeking || publicBaseMs > 0 ? rate / 200 : 0;
         if (!callback.stream.prepare(rate, size_t(rate) * 60 / 1000, outputFormat.latencyFrames, ++streamGeneration,
-                                     playbackRackSettings(equalizer), fadeIn)) {
+                                     playbackRackSettings(equalizer, effectsRack), fadeIn)) {
             closeOutput();
             return false;
         }
@@ -429,7 +429,12 @@ class PcmOutputWorker final : public QObject {
         clock.reset(qint64(callback.stream.dspLatency()));
         return true;
     }
+    void publishRack() {
+        if (outputOpen && !callback.stream.publish(playbackRackSettings(equalizer, effectsRack)))
+            outputError("Invalid DSP settings");
+    }
     void closeOutput() {
+        callback.stream.setPlaying(false);
         if (outputOpen) {
             output->close();
             outputOpen = outputStarted = false;
@@ -586,6 +591,7 @@ class PcmOutputWorker final : public QObject {
     qint64 publicBaseMs = 0, publicStart = 0, consumed = 0, lastPositionNotification = -1;
     DecodedAudioInfo audibleInfo;
     EqualizerSettings equalizer;
+    audio::EffectsRackSettings effectsRack;
     ReplayGainSettings replayGain;
     std::shared_ptr<IAudioDecoder> loaded, nextDecoder;
     std::unique_ptr<PcmRenderer> renderer;
@@ -743,9 +749,17 @@ void FFmpegPlaybackBackend::finishAfterCurrent() {
 void FFmpegPlaybackBackend::setEqualizer(const EqualizerSettings &settings) {
     dispatch([settings](auto &worker) {
         worker.equalizer = settings;
-        if (worker.outputOpen && !worker.callback.stream.publish(playbackRackSettings(settings)))
-            worker.outputError("Invalid DSP settings");
+        worker.publishRack();
     });
+}
+void FFmpegPlaybackBackend::setEffectsRack(const audio::EffectsRackSettings &settings) {
+    dispatch([settings](auto &worker) {
+        worker.effectsRack = settings;
+        worker.publishRack();
+    });
+}
+float FFmpegPlaybackBackend::gainReductionDb() const {
+    return m_worker->callback.stream.gainReductionDb();
 }
 void FFmpegPlaybackBackend::setReplayGain(const ReplayGainSettings &settings) {
     dispatch([settings](auto &worker) {

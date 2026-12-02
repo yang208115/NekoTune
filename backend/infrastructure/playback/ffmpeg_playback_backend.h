@@ -17,7 +17,7 @@ class FFmpegPlaybackBackend final : public IPlaybackBackend {
                           std::optional<audio::OutputDeviceConfig> selection);
     ~FFmpegPlaybackBackend() override;
     QString backendName() const override { return QStringLiteral("ffmpeg"); }
-    BackendCapabilities backendCapabilities() const override { return {true, true, true, true}; }
+    BackendCapabilities backendCapabilities() const override { return {true, true, true, true, true}; }
     bool supportsPcmCapture() const override { return true; }
     void setPcmCaptureEnabled(bool enabled) override;
     QVector<sdk::PcmBlock> takePcmBlocks() override;
@@ -48,6 +48,8 @@ class FFmpegPlaybackBackend final : public IPlaybackBackend {
     void authorizeTransition(quint64 token) override;
     void finishAfterCurrent() override;
     void setEqualizer(const EqualizerSettings &settings) override;
+    void setEffectsRack(const audio::EffectsRackSettings &settings) override;
+    float gainReductionDb() const override;
     void setReplayGain(const ReplayGainSettings &settings) override;
     ReplayGainData replayGainData() const override { return m_replayGainData; }
     void updateReplayGainData(const QUrl &source, const ReplayGainData &data) override;

@@ -81,6 +81,15 @@ void PlaybackController::apply(const QJsonObject &data) {
 }
 
 
+void PlaybackController::setDspRack(const QVariantMap &settings) {
+    send("player.set_dsp_rack", QJsonObject::fromVariantMap(settings),
+         [this](const QJsonObject &data, const QString &error) {
+             if (error.isEmpty())
+                 apply(data);
+             emit dspRackEditFinished(error);
+         }, false);
+}
+
 void PlaybackController::previewParametricEqualizer(const QVariantMap &parameters) {
     send("player.preview_equalizer", {{"parametric", QJsonObject::fromVariantMap(parameters)}}, {}, false);
 }

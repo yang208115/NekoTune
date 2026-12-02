@@ -1,5 +1,6 @@
 #pragma once
 #include "audio_engine/apo_preset.h"
+#include "audio_engine/effect_settings.h"
 #include "domain/result.h"
 #include "domain/playback/replay_gain.h"
 #include <QString>
@@ -18,6 +19,7 @@ struct BackendCapabilities {
     bool crossfade = false;
     bool equalizer = false;
     bool replayGain = false;
+    bool effectsRack = false;
     bool operator==(const BackendCapabilities &) const = default;
 };
 struct ParametricEqualizer {
@@ -45,6 +47,7 @@ struct AudioSettings {
     EqualizerSettings equalizer;
     ReplayGainSettings replayGain;
     std::vector<NamedEqPreset> eqPresets;
+    audio::EffectsRackSettings effectsRack;
     bool operator==(const AudioSettings &) const = default;
 };
 inline bool validEqGain(double gain) {
@@ -75,6 +78,8 @@ inline Result<void> validateAudioSettings(const AudioSettings &settings) {
         return failure("crossfade_seconds must be between 0 and 12");
     if (const auto equalizer = validateEqualizerSettings(settings.equalizer); !equalizer)
         return equalizer;
+    if (!audio::validEffectOrder(settings.effectsRack.order) || !audio::validEffects(settings.effectsRack.effects))
+        return failure("Invalid DSP rack order or parameter range");
     if (settings.eqPresets.size() > MaxEqPresets)
         return failure("Too many EQ presets");
     for (std::size_t i = 0; i < settings.eqPresets.size(); ++i) {

@@ -11,6 +11,7 @@ class AudioSettingsService final : public QObject {
     QString activeBackend() const { return m_backend.backendName(); }
     BackendCapabilities capabilities() const { return m_backend.backendCapabilities(); }
     bool restartRequired() const { return m_settings.backend != m_startupPreference; }
+    float gainReductionDb() const { return m_backend.gainReductionDb(); }
     bool resamplerBypassed() const { return m_backend.resamplerBypassed(); }
     int sampleRate() const { return m_backend.outputSampleRate(); }
     Result<void> update(AudioSettings settings);

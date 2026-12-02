@@ -5,6 +5,7 @@ endif()
 
 add_library(nekotune_audio_engine STATIC
     dsp_chain.cpp
+    builtin_effects.cpp
     equalizer.cpp
     apo_preset.cpp
     ebu_r128.cpp

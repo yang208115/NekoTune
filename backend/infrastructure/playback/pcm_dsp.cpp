@@ -55,8 +55,12 @@ PcmDsp::PcmDsp(int rate, LatencyOutput mode) : d(std::make_unique<Impl>(rate, mo
 }
 PcmDsp::~PcmDsp() = default;
 
-audio::RackSettings playbackRackSettings(const EqualizerSettings &settings) {
+audio::RackSettings playbackRackSettings(const EqualizerSettings &settings, const audio::EffectsRackSettings &effects) {
     audio::RackSettings rack;
+    rack.effects = effects.effects;
+    // Arrange the built-ins without changing the reserved order entries.
+    for (std::size_t i = 0; i < effects.order.size(); ++i)
+        rack.order[static_cast<unsigned>(audio::BuiltinEffectOrder[i])] = static_cast<unsigned>(effects.order[i]);
     rack.enabledEffects = settings.enabled ? audio::EqualizerEffect : 0;
     rack.autoHeadroom = settings.autoHeadroom;
     rack.preampDb = settings.preampDb;
@@ -71,8 +75,8 @@ audio::RackSettings playbackRackSettings(const EqualizerSettings &settings) {
     return rack;
 }
 
-void PcmDsp::setSettings(const EqualizerSettings &settings) {
-    if (!d->chain.publish(playbackRackSettings(settings)))
+void PcmDsp::setSettings(const EqualizerSettings &settings, const audio::EffectsRackSettings &effects) {
+    if (!d->chain.publish(playbackRackSettings(settings, effects)))
         d->problem = QStringLiteral("Invalid DSP settings");
 }
 

@@ -262,5 +262,14 @@ Rectangle {
                 }
             }
         }
+        DspRackSettings {
+            objectName: "audioDspRack"
+            Layout.fillWidth: true
+            enabled: Boolean(root.settings.effects_supported)
+            controller: root.controller
+            translator: root.translator
+            rack: root.settings.effects || ({})
+            eqEnabled: Boolean(root.eq.enabled)
+        }
     }
 }

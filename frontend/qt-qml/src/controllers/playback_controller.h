@@ -56,6 +56,7 @@ class PlaybackController final : public FeatureController {
     Q_INVOKABLE void setPlaybackRate(double value) { send("player.set_playback_rate", {{"rate", value}}); }
     Q_INVOKABLE void setAudioBackend(const QString &backend) { send("player.set_audio_backend", {{"backend", backend}}); }
     Q_INVOKABLE void setCrossfade(double seconds) { send("player.set_transition", {{"crossfade_seconds", seconds}}); }
+    Q_INVOKABLE void setDspRack(const QVariantMap &settings);
     Q_INVOKABLE void setEqualizer(const QVariantMap &settings) { send("player.set_equalizer", QJsonObject::fromVariantMap(settings)); }
     Q_INVOKABLE void previewParametricEqualizer(const QVariantMap &parameters);
     Q_INVOKABLE void editParametricEqualizer(int revision, const QVariantMap &parameters);
@@ -83,6 +84,7 @@ class PlaybackController final : public FeatureController {
     void playbackRateSupportedChanged();
     void songChanged();
     void audioSettingsChanged();
+    void dspRackEditFinished(const QString &error);
     void equalizerEditFinished(int revision, const QString &error);
     void equalizerImportFinished(const QVariantMap &report, const QString &error);
     void equalizerExportFinished(const QString &text, const QString &error);
