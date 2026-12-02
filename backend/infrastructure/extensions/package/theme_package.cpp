@@ -1,6 +1,7 @@
 #include "infrastructure/extensions/package/theme_package.h"
 #include "infrastructure/extensions/package/zip_archive.h"
 #include "themes/theme_resolution.h"
+#include <QDebug>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -146,7 +147,10 @@ Result<qint64> checkImage(const QString &directory, const QString &relative) {
 const QVariantMap &catalog() {
     static const QVariantMap value = [] {
         QFile file(QStringLiteral(":/nekotune/themes/catalog.json"));
-        file.open(QIODevice::ReadOnly);
+        if (!file.open(QIODevice::ReadOnly)) {
+            qWarning() << "Cannot open theme catalog:" << file.errorString();
+            return QVariantMap{};
+        }
         return QJsonDocument::fromJson(file.readAll()).toVariant().toMap();
     }();
     return value;

@@ -9,6 +9,9 @@ Item {
     required property var wallpaper
     readonly property var controller: wallpaper && wallpaper.wallpaperData ? wallpaper.wallpaperData.flyingLyrics : null
     readonly property bool compact: width < 920 || height < 640
+    // The wallpaper covers the full screen, including space reserved by desktop panels.
+    readonly property real desktopPanelHeight: wallpaper && wallpaper.screen
+        ? Math.max(0, wallpaper.screen.height - wallpaper.screen.desktopAvailableHeight) : 0
     readonly property color accentTint: {
         const dominant = wallpaper && wallpaper.wallpaperData ? wallpaper.wallpaperData.dominantColor : undefined
         return dominant && dominant.a > 0 ? dominant : Theme.accentPrimary
@@ -289,7 +292,7 @@ Item {
         objectName: "flyingTrackCard"
         anchors.bottom: parent.bottom
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottomMargin: root.compact ? 20 : 32
+        anchors.bottomMargin: root.desktopPanelHeight + (root.compact ? 20 : 32)
         width: Math.min(parent.width - (root.compact ? 32 : 80), 660)
         height: cardContent.implicitHeight + 28
         radius: Theme.radiusLg
