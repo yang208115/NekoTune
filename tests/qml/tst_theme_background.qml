@@ -55,5 +55,18 @@ Item {
             tryCompare(image, "status", Image.Null)
             mockTheme.background = ({source: "qrc:/artwork/default-cover.png"})
         }
+        function test_overlayOpacityBinding() {
+            const background = createTemporaryObject(backgroundComponent, scene)
+            verify(background)
+            const image = findChild(background, "themeStaticBackgroundImage")
+            const overlay = findChild(background, "themeStaticBackgroundOverlay")
+            verify(image)
+            verify(overlay)
+            tryCompare(image, "status", Image.Ready)
+            verify(overlay.visible)
+            compare(overlay.opacity, 0.65)
+            mockTheme.background = ({source: "qrc:/artwork/default-cover.png", overlayOpacity: 0.35})
+            compare(overlay.opacity, 0.35)
+        }
     }
 }

@@ -75,6 +75,56 @@ Item {
         AppearancePanel { anchors.fill: parent; controller: mockController; translator: mockTranslator; wallpaper: mockWallpaper }
     }
 
+    QtObject {
+        id: customBgController
+        property bool safeMode: false
+        property bool connected: true
+        property bool busy: false
+        property string mode: "dark"
+        property string error: ""
+        property string notice: ""
+        property bool unavailable: false
+        property bool legacyLight: false
+        property bool reducedMotion: false
+        property bool layoutUnavailable: false
+        property string selectedId: "builtin/yozakura"
+        property string layoutSelectedId: ""
+        property var items: mockController.items
+        property string customBackgroundPath: ""
+        property url customBackgroundUrl: ""
+        property bool customBackgroundMissing: false
+        property real customBackgroundOverlayOpacity: 0.55
+        property real customBackgroundBlur: 0.0
+        property var calls: []
+        signal trustRequested(string id, string target)
+        signal wallpaperReady(string id)
+        signal replaceRequested(string path, string themeId)
+        function record(value) { calls = calls.concat([value]) }
+        function setMode(value) { record("setMode:" + value) }
+        function setReducedMotion(value) { record("setReducedMotion:" + value) }
+        function selectTheme(id, trusted) {}
+        function selectAppearance(id, trusted) {}
+        function selectWallpaper(id, trusted) {}
+        function selectLayout(id, trusted) {}
+        function resetAppearance() {}
+        function resetLayout() {}
+        function reset() {}
+        function importTheme(path, replace) {}
+        function updateTheme(id, path, replace) {}
+        function reloadTheme(id) {}
+        function exportTheme(id, path) {}
+        function removeTheme(id) {}
+        function setCustomBackgroundImage(path) { record("setCustomBackgroundImage:" + path) }
+        function clearCustomBackground() { record("clearCustomBackground") }
+        function setCustomBackgroundOverlayOpacity(value) { record("setOverlay:" + value.toFixed(2)) }
+        function setCustomBackgroundBlur(value) { record("setBlur:" + value.toFixed(2)) }
+    }
+
+    Component {
+        id: customBgPanelComponent
+        AppearancePanel { anchors.fill: parent; controller: customBgController; translator: mockTranslator }
+    }
+
     TestCase {
         name: "AppearancePanel"
         when: windowShown
@@ -207,6 +257,62 @@ Item {
             check.toggle()
             check.toggled()
             compare(mockController.calls, ["setReducedMotion:true"])
+        }
+        function test_customBackgroundSection() {
+            const minimalPanel = createTemporaryObject(panelComponent, testCase)
+            verify(!findChild(minimalPanel, "customBackgroundSection").visible)
+
+            customBgController.safeMode = false
+            customBgController.customBackgroundPath = ""
+            customBgController.customBackgroundUrl = ""
+            customBgController.customBackgroundMissing = false
+            customBgController.customBackgroundOverlayOpacity = 0.55
+            customBgController.customBackgroundBlur = 0.0
+            customBgController.calls = []
+
+            const panel = createTemporaryObject(customBgPanelComponent, testCase)
+            const section = findChild(panel, "customBackgroundSection")
+            const chooseBtn = findChild(panel, "chooseCustomBackgroundButton")
+            const clearBtn = findChild(panel, "clearCustomBackgroundButton")
+            const overlaySlider = findChild(panel, "customBackgroundOverlaySlider")
+            const blurSlider = findChild(panel, "customBackgroundBlurSlider")
+            const overlayValue = findChild(panel, "customBackgroundOverlayValue")
+            const blurValue = findChild(panel, "customBackgroundBlurValue")
+            const missingLabel = findChild(panel, "customBackgroundMissingLabel")
+            verify(section && section.visible)
+            verify(chooseBtn && chooseBtn.enabled)
+            verify(clearBtn && !clearBtn.enabled)
+            verify(!overlaySlider.visible)
+            verify(!blurSlider.visible)
+            verify(!missingLabel.visible)
+
+            customBgController.customBackgroundPath = "/tmp/wallpaper.png"
+            customBgController.customBackgroundUrl = "file:///tmp/wallpaper.png"
+            verify(clearBtn.enabled)
+            verify(overlaySlider.visible)
+            verify(blurSlider.visible)
+            compare(overlayValue.text, "55%")
+            compare(blurValue.text, "0%")
+
+            overlaySlider.value = 0.35
+            overlaySlider.moved()
+            blurSlider.value = 0.45
+            blurSlider.moved()
+            clearBtn.clicked()
+            compare(customBgController.calls, ["setOverlay:0.35", "setBlur:0.45", "clearCustomBackground"])
+
+            customBgController.customBackgroundMissing = true
+            verify(missingLabel.visible)
+            verify(!overlaySlider.visible)
+            verify(!blurSlider.visible)
+
+            customBgController.customBackgroundMissing = false
+            customBgController.safeMode = true
+            verify(!chooseBtn.enabled)
+            verify(!overlaySlider.enabled)
+            verify(!blurSlider.enabled)
+            verify(clearBtn.enabled)
+            verify(!missingLabel.visible)
         }
     }
 }

@@ -20,7 +20,7 @@ Item {
     Item {
         id: ambientLayer
         anchors.fill: parent
-        visible: !custom.ready && !root.hasStaticBackdrop && Theme.ambientGlow
+        visible: !custom.ready && (!root.hasStaticBackdrop || backdrop.status === Image.Error) && Theme.ambientGlow
         opacity: visible ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Theme.reducedMotion ? 0 : Theme.durationSmooth } }
 
@@ -114,6 +114,7 @@ Item {
             sourceComponent: MultiEffect { source: backdrop; blurEnabled: true; blur: root.config.blur || 0; blurMax: 32; autoPaddingEnabled: false }
         }
         Rectangle {
+            objectName: "themeStaticBackgroundOverlay"
             anchors.fill: parent
             visible: backdrop.status === Image.Ready
             color: root.config.overlayColor || Theme.bgCanvas

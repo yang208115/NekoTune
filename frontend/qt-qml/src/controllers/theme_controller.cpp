@@ -5,18 +5,54 @@
 #include "themes/theme_resolution.h"
 #include "extensions/extension_view.h"
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
+#include <QImageReader>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QStyleHints>
-#include <QUrl>
-#include <QElapsedTimer>
 #include <QPointer>
 #include <QQuickWindow>
+#include <QStyleHints>
 #include <QTimer>
+#include <QUrl>
+#include <algorithm>
+#include <cmath>
 
 namespace {
+constexpr double kDefaultCustomBackgroundOverlayOpacity = 0.55;
+constexpr double kMaxCustomBackgroundOverlayOpacity = 0.95;
+constexpr double kDefaultCustomBackgroundBlur = 0.0;
+constexpr int kMaxCustomBackgroundPathLength = 4096;
+
+double normalizeRatio(double value, double maxValue) {
+  const double clamped = std::clamp(value, 0.0, maxValue);
+  return std::round(clamped * 100.0) / 100.0;
+}
+
+QString resolveLocalImagePath(const QString &rawPath, bool *ok) {
+  if (ok)
+    *ok = false;
+  const QString trimmed = rawPath.trimmed();
+  if (trimmed.isEmpty() || trimmed.size() > kMaxCustomBackgroundPathLength ||
+      trimmed.contains(QChar(0)))
+    return {};
+  if (trimmed.startsWith(QLatin1String("file:"), Qt::CaseInsensitive)) {
+    const QUrl url(trimmed);
+    if (!url.isValid() || !url.isLocalFile())
+      return {};
+    if (ok)
+      *ok = true;
+    return url.toLocalFile();
+  }
+  const QUrl url(trimmed);
+  if (url.isValid() && url.scheme().size() > 1)
+    return {};
+  if (ok)
+    *ok = true;
+  return trimmed;
+}
 bool viewsLoading(QQuickItem *item) {
   if (const auto *view = qobject_cast<ExtensionView *>(item); view && view->loading())
     return true;
@@ -91,6 +127,26 @@ ThemeController::ThemeController(IpcClient &client,
       nekotune::AppPaths::setting("transparent_window").toBool(false);
   m_ambientGlow =
       nekotune::AppPaths::setting("ambient_glow").toBool(true);
+  const auto customBg =
+      nekotune::AppPaths::setting("custom_background").toObject();
+  const auto rawCustomBgPath = customBg.value("path").toString().trimmed();
+  if (!rawCustomBgPath.isEmpty() &&
+      rawCustomBgPath.size() <= kMaxCustomBackgroundPathLength &&
+      !rawCustomBgPath.contains(QChar(0)))
+    m_customBackgroundPath = rawCustomBgPath;
+  if (const auto overlayVal = customBg.value("overlayOpacity");
+      overlayVal.isDouble() && std::isfinite(overlayVal.toDouble())) {
+    m_customBackgroundOverlayOpacity =
+        normalizeRatio(overlayVal.toDouble(), kMaxCustomBackgroundOverlayOpacity);
+  } else {
+    m_customBackgroundOverlayOpacity = kDefaultCustomBackgroundOverlayOpacity;
+  }
+  if (const auto blurVal = customBg.value("blur");
+      blurVal.isDouble() && std::isfinite(blurVal.toDouble())) {
+    m_customBackgroundBlur = normalizeRatio(blurVal.toDouble(), 1.0);
+  } else {
+    m_customBackgroundBlur = kDefaultCustomBackgroundBlur;
+  }
   if (m_mode != "light" && m_mode != "dark" && m_mode != "system")
     m_mode = "dark";
   connect(&extensions, &ExtensionsController::changed, this,
@@ -218,6 +274,23 @@ void ThemeController::rebuild() {
   if (!m_background.value("source").toString().isEmpty())
     m_background["source"] = QUrl::fromLocalFile(
         QDir(directory).filePath(m_background.value("source").toString()));
+  m_customBackgroundMissing = false;
+  if (!m_customBackgroundPath.isEmpty()) {
+    const QFileInfo info(m_customBackgroundPath);
+    if (info.exists() && info.isFile() && info.isReadable()) {
+      if (!safeMode()) {
+        m_background = QVariantMap{
+            {QStringLiteral("source"),
+             QUrl::fromLocalFile(info.absoluteFilePath())},
+            {QStringLiteral("opacity"), 1.0},
+            {QStringLiteral("overlayOpacity"),
+             m_customBackgroundOverlayOpacity},
+            {QStringLiteral("blur"), m_customBackgroundBlur}};
+      }
+    } else {
+      m_customBackgroundMissing = true;
+    }
+  }
   m_slots.clear();
   auto add = [&](const QVariantMap &theme, const QString &slot,
                  const QVariant &source) {
@@ -316,6 +389,103 @@ void ThemeController::setAmbientGlow(bool enabled) {
     emit changed();
   } else {
     m_error = "theme_save_failed";
+    emit changed();
+  }
+}
+QUrl ThemeController::customBackgroundUrl() const {
+  if (m_customBackgroundPath.isEmpty() || m_customBackgroundMissing)
+    return {};
+  return QUrl::fromLocalFile(m_customBackgroundPath);
+}
+bool ThemeController::saveCustomBackground(const QString &path,
+                                           double overlayOpacity,
+                                           double blur) const {
+  QJsonObject obj;
+  obj.insert(QStringLiteral("path"), path);
+  obj.insert(QStringLiteral("overlayOpacity"), overlayOpacity);
+  obj.insert(QStringLiteral("blur"), blur);
+  return nekotune::AppPaths::saveSetting(QStringLiteral("custom_background"),
+                                         obj);
+}
+void ThemeController::setCustomBackgroundImage(const QString &path) {
+  if (path.trimmed().isEmpty()) {
+    clearCustomBackground();
+    return;
+  }
+  bool ok = false;
+  const QString localPath = resolveLocalImagePath(path, &ok);
+  if (!ok) {
+    m_error = QStringLiteral("theme_custom_background_invalid");
+    emit changed();
+    return;
+  }
+  const QFileInfo info(localPath);
+  if (!info.exists() || !info.isFile() || !info.isReadable()) {
+    m_error = QStringLiteral("theme_custom_background_invalid");
+    emit changed();
+    return;
+  }
+  QImageReader reader(info.absoluteFilePath());
+  reader.setDecideFormatFromContent(true);
+  if (!reader.canRead()) {
+    m_error = QStringLiteral("theme_custom_background_invalid");
+    emit changed();
+    return;
+  }
+  const QString canonicalPath = info.absoluteFilePath();
+  if (saveCustomBackground(canonicalPath, m_customBackgroundOverlayOpacity,
+                           m_customBackgroundBlur)) {
+    m_customBackgroundPath = canonicalPath;
+    m_error.clear();
+    rebuild();
+  } else {
+    m_error = QStringLiteral("theme_save_failed");
+    emit changed();
+  }
+}
+void ThemeController::clearCustomBackground() {
+  if (m_customBackgroundPath.isEmpty())
+    return;
+  if (saveCustomBackground(QString{}, m_customBackgroundOverlayOpacity,
+                           m_customBackgroundBlur)) {
+    m_customBackgroundPath.clear();
+    m_error.clear();
+    rebuild();
+  } else {
+    m_error = QStringLiteral("theme_save_failed");
+    emit changed();
+  }
+}
+void ThemeController::setCustomBackgroundOverlayOpacity(double opacity) {
+  if (!std::isfinite(opacity))
+    return;
+  const double value =
+      normalizeRatio(opacity, kMaxCustomBackgroundOverlayOpacity);
+  if (qFuzzyCompare(1.0 + value, 1.0 + m_customBackgroundOverlayOpacity))
+    return;
+  if (saveCustomBackground(m_customBackgroundPath, value,
+                           m_customBackgroundBlur)) {
+    m_customBackgroundOverlayOpacity = value;
+    m_error.clear();
+    rebuild();
+  } else {
+    m_error = QStringLiteral("theme_save_failed");
+    emit changed();
+  }
+}
+void ThemeController::setCustomBackgroundBlur(double blur) {
+  if (!std::isfinite(blur))
+    return;
+  const double value = normalizeRatio(blur, 1.0);
+  if (qFuzzyCompare(1.0 + value, 1.0 + m_customBackgroundBlur))
+    return;
+  if (saveCustomBackground(m_customBackgroundPath,
+                           m_customBackgroundOverlayOpacity, value)) {
+    m_customBackgroundBlur = value;
+    m_error.clear();
+    rebuild();
+  } else {
+    m_error = QStringLiteral("theme_save_failed");
     emit changed();
   }
 }

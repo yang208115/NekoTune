@@ -26,6 +26,7 @@
 #include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <cmath>
 #include <memory>
 #include <vector>
 using namespace nekotune;
@@ -1881,6 +1882,135 @@ class ExtensionsTest final : public QObject {
         window->close();
         peer.socket.abort();
         runtime.stop();
+    }
+    void themeCustomBackground() {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        const auto oldHome = qgetenv("NEKOTUNE_HOME");
+        const auto oldSafe = qgetenv("NEKOTUNE_SAFE_MODE");
+        const auto restoreEnv = qScopeGuard([&] {
+            if (oldHome.isNull())
+                qunsetenv("NEKOTUNE_HOME");
+            else
+                qputenv("NEKOTUNE_HOME", oldHome);
+            if (oldSafe.isNull())
+                qunsetenv("NEKOTUNE_SAFE_MODE");
+            else
+                qputenv("NEKOTUNE_SAFE_MODE", oldSafe);
+        });
+        qputenv("NEKOTUNE_HOME", profile.path().toUtf8());
+        qunsetenv("NEKOTUNE_SAFE_MODE");
+        QVERIFY(AppPaths::prepare());
+
+        IpcClient client;
+        ExtensionsController extensions(client);
+        ThemeController theme(client, extensions);
+
+        QCOMPARE(theme.customBackgroundPath(), QString());
+        QCOMPARE(theme.customBackgroundUrl(), QUrl());
+        QVERIFY(!theme.customBackgroundMissing());
+        QCOMPARE(theme.customBackgroundOverlayOpacity(), 0.55);
+        QCOMPARE(theme.customBackgroundBlur(), 0.0);
+        QVERIFY(theme.background().isEmpty());
+
+        const QString textPath = profile.filePath("not-an-image.txt");
+        QFile textFile(textPath);
+        QVERIFY(textFile.open(QIODevice::WriteOnly));
+        QVERIFY(textFile.write("hello world") > 0);
+        textFile.close();
+
+        theme.setCustomBackgroundImage(profile.filePath("missing.png"));
+        QCOMPARE(theme.error(), QString("theme_custom_background_invalid"));
+        QVERIFY(theme.customBackgroundPath().isEmpty());
+
+        theme.setCustomBackgroundImage(textPath);
+        QCOMPARE(theme.error(), QString("theme_custom_background_invalid"));
+        QVERIFY(theme.customBackgroundPath().isEmpty());
+
+        theme.setCustomBackgroundImage(QStringLiteral("https://example.com/bg.png"));
+        QCOMPARE(theme.error(), QString("theme_custom_background_invalid"));
+        QVERIFY(theme.customBackgroundPath().isEmpty());
+
+        const QString imgPath = profile.filePath("bg.png");
+        QImage img(8, 8, QImage::Format_ARGB32);
+        img.fill(Qt::darkMagenta);
+        QVERIFY(img.save(imgPath, "PNG"));
+
+        theme.setCustomBackgroundImage(QUrl::fromLocalFile(imgPath).toString());
+        QCOMPARE(theme.error(), QString());
+        QCOMPARE(theme.customBackgroundPath(), QFileInfo(imgPath).absoluteFilePath());
+        QCOMPARE(theme.customBackgroundUrl(),
+                 QUrl::fromLocalFile(QFileInfo(imgPath).absoluteFilePath()));
+        QVERIFY(!theme.customBackgroundMissing());
+        QCOMPARE(theme.background().value("source").toUrl(),
+                 QUrl::fromLocalFile(QFileInfo(imgPath).absoluteFilePath()));
+        QCOMPARE(theme.background().value("opacity").toDouble(), 1.0);
+        QCOMPARE(theme.background().value("overlayOpacity").toDouble(), 0.55);
+        QCOMPARE(theme.background().value("blur").toDouble(), 0.0);
+
+        theme.setCustomBackgroundOverlayOpacity(0.35);
+        theme.setCustomBackgroundBlur(0.45);
+        QCOMPARE(theme.customBackgroundOverlayOpacity(), 0.35);
+        QCOMPARE(theme.customBackgroundBlur(), 0.45);
+        QCOMPARE(theme.background().value("overlayOpacity").toDouble(), 0.35);
+        QCOMPARE(theme.background().value("blur").toDouble(), 0.45);
+
+        // Out-of-range values are clamped; NaN is ignored.
+        theme.setCustomBackgroundOverlayOpacity(2.0);
+        QCOMPARE(theme.customBackgroundOverlayOpacity(), 0.95);
+        theme.setCustomBackgroundOverlayOpacity(-1.0);
+        QCOMPARE(theme.customBackgroundOverlayOpacity(), 0.0);
+        theme.setCustomBackgroundOverlayOpacity(std::nan(""));
+        QCOMPARE(theme.customBackgroundOverlayOpacity(), 0.0);
+        theme.setCustomBackgroundOverlayOpacity(0.35);
+
+        theme.setCustomBackgroundBlur(2.0);
+        QCOMPARE(theme.customBackgroundBlur(), 1.0);
+        theme.setCustomBackgroundBlur(-0.5);
+        QCOMPARE(theme.customBackgroundBlur(), 0.0);
+        theme.setCustomBackgroundBlur(std::nan(""));
+        QCOMPARE(theme.customBackgroundBlur(), 0.0);
+        theme.setCustomBackgroundBlur(0.45);
+
+        // Persists across reload.
+        {
+            ThemeController reloaded(client, extensions);
+            QCOMPARE(reloaded.customBackgroundPath(),
+                     QFileInfo(imgPath).absoluteFilePath());
+            QCOMPARE(reloaded.customBackgroundOverlayOpacity(), 0.35);
+            QCOMPARE(reloaded.customBackgroundBlur(), 0.45);
+            QCOMPARE(reloaded.background().value("source").toUrl(),
+                     QUrl::fromLocalFile(QFileInfo(imgPath).absoluteFilePath()));
+        }
+
+        // Safe mode ignores custom background without wiping saved setting.
+        qputenv("NEKOTUNE_SAFE_MODE", "1");
+        {
+            ThemeController safeTheme(client, extensions);
+            QCOMPARE(safeTheme.customBackgroundPath(),
+                     QFileInfo(imgPath).absoluteFilePath());
+            QVERIFY(safeTheme.background().isEmpty());
+        }
+        qunsetenv("NEKOTUNE_SAFE_MODE");
+
+        // Missing file marks customBackgroundMissing and falls back cleanly.
+        QVERIFY(QFile::remove(imgPath));
+        {
+            ThemeController missingTheme(client, extensions);
+            QVERIFY(missingTheme.customBackgroundMissing());
+            QCOMPARE(missingTheme.customBackgroundPath(),
+                     QFileInfo(imgPath).absoluteFilePath());
+            QCOMPARE(missingTheme.customBackgroundUrl(), QUrl());
+            QVERIFY(missingTheme.background().isEmpty());
+
+            missingTheme.clearCustomBackground();
+            QVERIFY(missingTheme.customBackgroundPath().isEmpty());
+            QVERIFY(!missingTheme.customBackgroundMissing());
+        }
+
+        ThemeController afterClear(client, extensions);
+        QVERIFY(afterClear.customBackgroundPath().isEmpty());
+        QVERIFY(!afterClear.customBackgroundMissing());
     }
 };
 QTEST_MAIN(ExtensionsTest)

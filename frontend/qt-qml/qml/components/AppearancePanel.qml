@@ -133,6 +133,169 @@ Item {
                     text: root.t("theme_transparent_window_hint")
                     color: Theme.textMuted; wrapMode: Text.WordWrap
                 }
+                Rectangle {
+                    id: customBackgroundSection
+                    objectName: "customBackgroundSection"
+                    Layout.fillWidth: true
+                    visible: root.controller && root.controller.customBackgroundPath !== undefined
+                    implicitHeight: customBgContent.implicitHeight + Theme.spaceLg * 2
+                    radius: Theme.glassRadiusMd
+                    color: Theme.glassSurface
+                    border.color: Theme.glassBorder
+                    border.width: 1
+                    ColumnLayout {
+                        id: customBgContent
+                        anchors.fill: parent
+                        anchors.margins: Theme.spaceLg
+                        spacing: Theme.spaceSm
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Theme.spaceSm
+                            Label {
+                                Layout.fillWidth: true
+                                text: root.t("theme_custom_background")
+                                color: Theme.textPrimary
+                                font.pixelSize: Theme.fontDialogTitle
+                                font.bold: true
+                                textFormat: Text.PlainText
+                            }
+                            TextButton {
+                                objectName: "chooseCustomBackgroundButton"
+                                text: root.t("theme_custom_background_choose")
+                                enabled: Boolean(root.controller && !root.controller.safeMode)
+                                onClicked: backgroundPicker.open()
+                            }
+                            TextButton {
+                                objectName: "clearCustomBackgroundButton"
+                                text: root.t("theme_custom_background_clear")
+                                subtle: true
+                                enabled: Boolean(root.controller && root.controller.customBackgroundPath)
+                                onClicked: if (root.controller && typeof root.controller.clearCustomBackground === "function") root.controller.clearCustomBackground()
+                            }
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: root.t("theme_custom_background_hint")
+                            color: Theme.textMuted
+                            font.pixelSize: Theme.fontCaption
+                            wrapMode: Text.WordWrap
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            visible: Boolean(root.controller && root.controller.customBackgroundPath)
+                            spacing: Theme.spaceMd
+                            Rectangle {
+                                Layout.preferredWidth: 88
+                                Layout.preferredHeight: 52
+                                radius: Theme.radiusMd
+                                color: Theme.bgSurface
+                                border.color: Theme.glassBorder
+                                border.width: 1
+                                clip: true
+                                visible: Boolean(root.controller && root.controller.customBackgroundUrl && String(root.controller.customBackgroundUrl) !== "")
+                                SizedImage {
+                                    objectName: "customBackgroundPreview"
+                                    anchors.fill: parent
+                                    source: root.controller && root.controller.customBackgroundUrl ? root.controller.customBackgroundUrl : ""
+                                    asynchronous: true
+                                    cache: false
+                                    fillMode: Image.PreserveAspectCrop
+                                }
+                            }
+                            Label {
+                                objectName: "customBackgroundPathLabel"
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                text: String(root.controller && root.controller.customBackgroundPath ? root.controller.customBackgroundPath : "")
+                                color: Theme.textSecondary
+                                textFormat: Text.PlainText
+                                elide: Text.ElideLeft
+                                ToolTip.visible: customBgPathHover.hovered && text !== ""
+                                ToolTip.text: text
+                                HoverHandler { id: customBgPathHover }
+                            }
+                        }
+                        Label {
+                            objectName: "customBackgroundMissingLabel"
+                            Layout.fillWidth: true
+                            visible: Boolean(root.controller && root.controller.customBackgroundMissing) && !(root.controller && root.controller.safeMode)
+                            text: root.t("theme_custom_background_missing")
+                            color: Theme.statusWarning
+                            wrapMode: Text.WordWrap
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: Theme.spaceXs
+                            visible: Boolean(root.controller && root.controller.customBackgroundPath) && !Boolean(root.controller && root.controller.customBackgroundMissing)
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Label {
+                                    Layout.preferredWidth: 110
+                                    text: root.t("theme_custom_background_overlay")
+                                    color: Theme.textSecondary
+                                    textFormat: Text.PlainText
+                                }
+                                PlayerSlider {
+                                    id: customBgOverlaySlider
+                                    objectName: "customBackgroundOverlaySlider"
+                                    Layout.fillWidth: true
+                                    from: 0
+                                    to: 0.90
+                                    stepSize: 0.05
+                                    snapMode: Slider.SnapAlways
+                                    enabled: Boolean(root.controller && !root.controller.safeMode)
+                                    value: root.controller && root.controller.customBackgroundOverlayOpacity !== undefined
+                                        ? Number(root.controller.customBackgroundOverlayOpacity) : 0.55
+                                    Accessible.name: root.t("theme_custom_background_overlay")
+                                    onPressedChanged: if (!pressed && root.controller && typeof root.controller.setCustomBackgroundOverlayOpacity === "function") root.controller.setCustomBackgroundOverlayOpacity(value)
+                                    onMoved: if (!pressed && root.controller && typeof root.controller.setCustomBackgroundOverlayOpacity === "function") root.controller.setCustomBackgroundOverlayOpacity(value)
+                                }
+                                Label {
+                                    objectName: "customBackgroundOverlayValue"
+                                    Layout.preferredWidth: 44
+                                    horizontalAlignment: Text.AlignRight
+                                    text: Math.round(customBgOverlaySlider.value * 100) + "%"
+                                    color: Theme.textSecondary
+                                    font.family: Theme.fontFamilyMonospace
+                                    textFormat: Text.PlainText
+                                }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Label {
+                                    Layout.preferredWidth: 110
+                                    text: root.t("theme_custom_background_blur")
+                                    color: Theme.textSecondary
+                                    textFormat: Text.PlainText
+                                }
+                                PlayerSlider {
+                                    id: customBgBlurSlider
+                                    objectName: "customBackgroundBlurSlider"
+                                    Layout.fillWidth: true
+                                    from: 0
+                                    to: 1.0
+                                    stepSize: 0.05
+                                    snapMode: Slider.SnapAlways
+                                    enabled: Boolean(root.controller && !root.controller.safeMode)
+                                    value: root.controller && root.controller.customBackgroundBlur !== undefined
+                                        ? Number(root.controller.customBackgroundBlur) : 0
+                                    Accessible.name: root.t("theme_custom_background_blur")
+                                    onPressedChanged: if (!pressed && root.controller && typeof root.controller.setCustomBackgroundBlur === "function") root.controller.setCustomBackgroundBlur(value)
+                                    onMoved: if (!pressed && root.controller && typeof root.controller.setCustomBackgroundBlur === "function") root.controller.setCustomBackgroundBlur(value)
+                                }
+                                Label {
+                                    objectName: "customBackgroundBlurValue"
+                                    Layout.preferredWidth: 44
+                                    horizontalAlignment: Text.AlignRight
+                                    text: Math.round(customBgBlurSlider.value * 100) + "%"
+                                    color: Theme.textSecondary
+                                    font.family: Theme.fontFamilyMonospace
+                                    textFormat: Text.PlainText
+                                }
+                            }
+                        }
+                    }
+                }
                 Flow {
                     Layout.fillWidth: true
                     spacing: Theme.spaceSm
@@ -294,6 +457,13 @@ Item {
     FileDialog { id: importPicker; title: root.t("theme_import"); nameFilters: ["NekoTune (*.nktheme.zip *.zip)"]; onAccepted: root.controller.importTheme(String(selectedFile)) }
     FileDialog { id: updatePicker; title: root.t("theme_update"); nameFilters: ["NekoTune (*.nktheme.zip *.zip)"]; onAccepted: root.controller.updateTheme(root.updateId, String(selectedFile)) }
     FileDialog { id: exportPicker; title: root.t("theme_export"); fileMode: FileDialog.SaveFile; defaultSuffix: "nktheme.zip"; nameFilters: ["NekoTune (*.nktheme.zip)"]; onAccepted: root.controller.exportTheme(root.exportId, String(selectedFile)) }
+    FileDialog {
+        id: backgroundPicker
+        objectName: "customBackgroundDialog"
+        title: root.t("theme_custom_background_choose")
+        nameFilters: [root.t("theme_custom_background_filter") + " (*.png *.jpg *.jpeg *.webp *.bmp)", root.t("all_files") + " (*)"]
+        onAccepted: if (root.controller && typeof root.controller.setCustomBackgroundImage === "function") root.controller.setCustomBackgroundImage(String(selectedFile))
+    }
     Connections {
         target: root.controller
         enabled: root.visible

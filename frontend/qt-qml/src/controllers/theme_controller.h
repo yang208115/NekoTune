@@ -1,8 +1,9 @@
 #pragma once
 #include <QObject>
+#include <QQuickWindow>
+#include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
-#include <QQuickWindow>
 #include <functional>
 
 class ExtensionsController;
@@ -32,6 +33,11 @@ class ThemeController final : public QObject {
   Q_PROPERTY(bool reducedMotion READ reducedMotion NOTIFY changed)
   Q_PROPERTY(bool transparentWindow READ transparentWindow NOTIFY changed)
   Q_PROPERTY(bool ambientGlow READ ambientGlow NOTIFY changed)
+  Q_PROPERTY(QString customBackgroundPath READ customBackgroundPath NOTIFY changed)
+  Q_PROPERTY(QUrl customBackgroundUrl READ customBackgroundUrl NOTIFY changed)
+  Q_PROPERTY(bool customBackgroundMissing READ customBackgroundMissing NOTIFY changed)
+  Q_PROPERTY(double customBackgroundOverlayOpacity READ customBackgroundOverlayOpacity NOTIFY changed)
+  Q_PROPERTY(double customBackgroundBlur READ customBackgroundBlur NOTIFY changed)
   Q_PROPERTY(QVariantMap wallpaperSlots READ wallpaperSlots NOTIFY changed)
   Q_PROPERTY(bool legacyLight READ legacyLight NOTIFY changed)
   Q_PROPERTY(bool unavailable READ unavailable NOTIFY changed)
@@ -56,6 +62,11 @@ public:
   bool reducedMotion() const { return m_reducedMotion; }
   bool transparentWindow() const { return m_transparentWindow; }
   bool ambientGlow() const { return m_ambientGlow; }
+  QString customBackgroundPath() const { return m_customBackgroundPath; }
+  QUrl customBackgroundUrl() const;
+  bool customBackgroundMissing() const { return m_customBackgroundMissing; }
+  double customBackgroundOverlayOpacity() const { return m_customBackgroundOverlayOpacity; }
+  double customBackgroundBlur() const { return m_customBackgroundBlur; }
   QVariantMap wallpaperSlots() const { return m_wallpaperSlots; }
   bool legacyLight() const;
   bool unavailable() const { return selectedId() != activeId() && !safeMode(); }
@@ -68,6 +79,10 @@ public:
   Q_INVOKABLE void setReducedMotion(bool enabled);
   Q_INVOKABLE void setTransparentWindow(bool enabled);
   Q_INVOKABLE void setAmbientGlow(bool enabled);
+  Q_INVOKABLE void setCustomBackgroundImage(const QString &path);
+  Q_INVOKABLE void clearCustomBackground();
+  Q_INVOKABLE void setCustomBackgroundOverlayOpacity(double opacity);
+  Q_INVOKABLE void setCustomBackgroundBlur(double blur);
   Q_INVOKABLE void selectTheme(const QString &id, bool trusted = false);
   Q_INVOKABLE void selectAppearance(const QString &id, bool trusted = false);
   Q_INVOKABLE void selectLayout(const QString &id, bool trusted = false);
@@ -100,6 +115,8 @@ private:
                        const QString &target, std::function<void()> retry);
   void applySelection(const QString &appearance, const QString &layout,
                       Completion done = {});
+  bool saveCustomBackground(const QString &path, double overlayOpacity,
+                            double blur) const;
   QVariantMap find(const QString &id) const;
   QVariantMap resolve(const QVariantMap &theme, bool dark) const;
   IpcClient &m_client;
@@ -107,10 +124,13 @@ private:
   QVariantMap m_catalog, m_active, m_layout, m_tokens, m_background, m_slots,
       m_wallpaperSlots;
   QVariantList m_items;
-  QString m_mode, m_error, m_notice;
+  QString m_mode, m_error, m_notice, m_customBackgroundPath;
   bool m_reducedMotion = false;
   bool m_transparentWindow = false;
   bool m_ambientGlow = true;
+  bool m_customBackgroundMissing = false;
+  double m_customBackgroundOverlayOpacity = 0.55;
+  double m_customBackgroundBlur = 0.0;
   int m_pending = 0;
   Completion m_completion;
 };
