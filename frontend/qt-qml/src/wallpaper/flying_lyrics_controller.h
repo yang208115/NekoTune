@@ -16,8 +16,10 @@ class WallpaperContext;
 
 struct MergedLyricLine {
     qint64 timeMs = 0;
+    qint64 durationMs = 0;
     QString primaryText;
     QString secondaryText;
+    QVariantList words;
 };
 
 class FlyingLyricListModel final : public QAbstractListModel {
@@ -27,6 +29,10 @@ class FlyingLyricListModel final : public QAbstractListModel {
         IdRole = Qt::UserRole + 1,
         TextRole,
         SecondaryTextRole,
+        WordsRole,
+        HasWordsRole,
+        TimeMsRole,
+        DurationMsRole,
         XRole,
         YRole,
         OpacityRole,
@@ -45,8 +51,11 @@ class FlyingLyricListModel final : public QAbstractListModel {
     struct Item {
         quint64 id = 0;
         int lineIndex = -1;
+        qint64 timeMs = 0;
+        qint64 durationMs = 0;
         QString text;
         QString secondaryText;
+        QVariantList words;
         Phase phase = Phase::Entering;
 
         double startX = 0.0;
@@ -157,6 +166,7 @@ class FlyingLyricsController final : public QObject {
     Q_PROPERTY(double viewportHeight READ viewportHeight WRITE setViewportHeight NOTIFY viewportChanged)
     Q_PROPERTY(QString songIdentity READ songIdentity NOTIFY trackChanged)
     Q_PROPERTY(int activeIndex READ activeIndex NOTIFY activeIndexChanged)
+    Q_PROPERTY(double shownPosition READ shownPosition NOTIFY shownPositionChanged)
     Q_PROPERTY(int mergedLineCount READ mergedLineCount NOTIFY lyricsDataChanged)
     Q_PROPERTY(int visibleLyricCount READ visibleLyricCount NOTIFY metricsChanged)
     Q_PROPERTY(int driftingCount READ driftingCount NOTIFY metricsChanged)
@@ -197,6 +207,7 @@ class FlyingLyricsController final : public QObject {
 
     QString songIdentity() const { return m_songIdentity; }
     int activeIndex() const { return m_activeIndex; }
+    double shownPosition() const { return m_shownPositionMs; }
     int mergedLineCount() const { return static_cast<int>(m_mergedLines.size()); }
     int visibleLyricCount() const { return m_lyricsModel.rowCount(); }
     int driftingCount() const;
@@ -232,6 +243,7 @@ class FlyingLyricsController final : public QObject {
     void trackChanged();
     void lyricsDataChanged();
     void activeIndexChanged();
+    void shownPositionChanged();
     void metricsChanged();
     void runningStateChanged();
     void transitionChanged();
@@ -251,6 +263,8 @@ class FlyingLyricsController final : public QObject {
     bool hasEnteringLyric() const;
     int findLineIndex(double positionMs) const;
     double interpolatedPositionMs() const;
+    void updateShownPosition(double positionMs);
+    QVariantList buildDisplayWords(int lineIndex) const;
 
     QPointer<WallpaperContext> m_context;
     FlyingLyricListModel m_lyricsModel;
@@ -265,6 +279,7 @@ class FlyingLyricsController final : public QObject {
 
     double m_anchorPositionMs = 0.0;
     double m_virtualElapsedMs = 0.0;
+    double m_shownPositionMs = 0.0;
     double m_playbackRate = 1.0;
     double m_viewportWidth = 1280.0;
     double m_viewportHeight = 720.0;

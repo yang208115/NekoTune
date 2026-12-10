@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import "../components"
+import "../components/LyricTiming.js" as Timing
 
 Item {
     id: root
@@ -16,6 +17,13 @@ Item {
         const dominant = wallpaper && wallpaper.wallpaperData ? wallpaper.wallpaperData.dominantColor : undefined
         return dominant && dominant.a > 0 ? dominant : Theme.accentPrimary
     }
+    readonly property color highlightColor: Theme.accentPrimary
+    readonly property color currentWordColor: Qt.lighter(Theme.accentPrimary, 1.32)
+    readonly property color activeGlowColor: Qt.rgba(Theme.accentPrimary.r, Theme.accentPrimary.g, Theme.accentPrimary.b, 0.72)
+    readonly property color activeOutlineColor: "#e6120d1c"
+    readonly property color driftingColor: "#f0ecf8"
+    readonly property color driftingOutlineColor: "#99120d1c"
+    readonly property bool wordAnimAllowed: !Theme.reducedMotion && root.wallpaper.preferences.intensity > 0
     readonly property string primaryParticleHex: colorToHex(accentTint)
     readonly property string secondaryParticleHex: colorToHex(Theme.accentSecondary)
     readonly property string placeholderText: !wallpaper.connected ? wallpaper.t("tray_disconnected")
@@ -115,6 +123,7 @@ Item {
         readonly property string songIdentity: root.controller ? root.controller.songIdentity : ""
         readonly property bool running: root.controller ? root.controller.timerRunning : false
         readonly property real position: root.wallpaper.playback.position
+        readonly property real shownPosition: root.controller ? root.controller.shownPosition : root.wallpaper.playback.position
         readonly property real playbackRate: root.wallpaper.playback.playbackRate
 
         onWidthChanged: if (root.controller) root.controller.viewportWidth = Math.max(1, width)
@@ -164,6 +173,8 @@ Item {
                 required property var lyricId
                 required property string text
                 required property string secondaryText
+                required property var words
+                required property bool hasWords
                 required property real posX
                 required property real posY
                 required property real itemOpacity
@@ -171,12 +182,15 @@ Item {
                 required property real itemRotation
                 required property bool isActive
                 required property string phase
+                objectName: isActive ? "flyingActiveLyricItem" : "flyingDriftingLyricItem"
 
                 readonly property int mainPixelSize: root.compact ? (isActive ? 30 : 24) : (isActive ? 46 : 34)
                 readonly property int subPixelSize: root.compact ? (isActive ? 17 : 14) : (isActive ? 24 : 18)
+                readonly property int activeWordIndex: isActive && hasWords ? Timing.wordIndex(words, lyricStage.shownPosition) : -1
+                readonly property real primaryHeight: hasWords ? wordFlow.height : primaryMain.implicitHeight
 
                 width: Math.min(lyricStage.width * 0.86, 1080)
-                height: primaryMain.implicitHeight + (secondaryText.length > 0 ? secondaryMain.implicitHeight + 10 : 0)
+                height: primaryHeight + (secondaryText.length > 0 ? secondaryMain.implicitHeight + 10 : 0)
                 x: posX - width * 0.5
                 y: posY - height * 0.5
                 z: isActive ? 10 : 1
@@ -185,40 +199,176 @@ Item {
                 rotation: itemRotation
                 transformOrigin: Item.Center
 
-                // Dual-layer offset text shadow (far soft shadow + crisp near shadow) for legibility without GPU shaders.
+                // Word-by-word progressive reveal (both KRC and tokenized LRC) with high-contrast outline + glow.
+                Flow {
+                    id: wordFlow
+                    objectName: "flyingWordFlow"
+                    visible: lyricItem.hasWords
+                    readonly property real unwrappedWidth: {
+                        let total = 0
+                        for (const child of children) {
+                            if (child !== wordRepeater) total += child.width
+                        }
+                        return total
+                    }
+                    width: Math.max(1, Math.min(lyricItem.width, Math.ceil(unwrappedWidth)))
+                    height: childrenRect.height
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: 0
+
+                    Repeater {
+                        id: wordRepeater
+                        model: lyricItem.words
+                        delegate: Item {
+                            id: wordItem
+                            required property var modelData
+                            required property int index
+                            objectName: "flyingWord_" + index
+                            readonly property real wordStart: Number(modelData.time_ms || 0)
+                            readonly property bool appeared: !lyricItem.isActive || lyricStage.shownPosition >= wordStart
+                            readonly property real progress: lyricItem.isActive
+                                ? Timing.wordProgress(modelData, lyricStage.shownPosition) : 1
+                            readonly property bool isCurrentWord: lyricItem.isActive && index === lyricItem.activeWordIndex
+
+                            width: baseWord.implicitWidth
+                            height: Math.ceil(baseWord.implicitHeight * 1.28)
+                            opacity: wordItem.appeared ? 1.0 : 0.0
+                            scale: !wordItem.appeared ? 0.68 : (wordItem.isCurrentWord && root.wordAnimAllowed ? 1.12 : 1.0)
+                            transformOrigin: Item.Center
+
+                            Behavior on opacity {
+                                NumberAnimation {
+                                    duration: root.wordAnimAllowed ? 150 : 0
+                                    easing.type: Easing.OutCubic
+                                }
+                            }
+                            Behavior on scale {
+                                NumberAnimation {
+                                    duration: root.wordAnimAllowed ? 200 : 0
+                                    easing.type: Easing.OutBack
+                                }
+                            }
+
+                            transform: Translate {
+                                y: !wordItem.appeared ? 12 : (wordItem.isCurrentWord && root.wordAnimAllowed ? -4 : 0)
+                                Behavior on y {
+                                    NumberAnimation {
+                                        duration: root.wordAnimAllowed ? 180 : 0
+                                        easing.type: Easing.OutCubic
+                                    }
+                                }
+                            }
+
+                            // Soft drop shadow.
+                            Text {
+                                x: 2
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.verticalCenterOffset: 4
+                                text: wordItem.modelData.text
+                                textFormat: Text.PlainText
+                                font.family: Theme.fontFamily
+                                font.pixelSize: lyricItem.mainPixelSize
+                                font.weight: lyricItem.isActive ? Font.Bold : Font.Medium
+                                color: lyricItem.isActive ? "#66000000" : "#44000000"
+                            }
+                            // Active-word outer glow halo.
+                            Text {
+                                objectName: "flyingWordGlow_" + wordItem.index
+                                visible: wordItem.isCurrentWord
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: wordItem.modelData.text
+                                textFormat: Text.PlainText
+                                font.family: Theme.fontFamily
+                                font.pixelSize: lyricItem.mainPixelSize
+                                font.weight: lyricItem.isActive ? Font.Bold : Font.Medium
+                                style: Text.Outline
+                                styleColor: root.activeGlowColor
+                                color: root.activeGlowColor
+                                scale: 1.06
+                                opacity: 0.85
+                            }
+                            // Appeared / drifting word body with high-contrast outline.
+                            Text {
+                                id: baseWord
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: wordItem.modelData.text
+                                textFormat: Text.PlainText
+                                font.family: Theme.fontFamily
+                                font.pixelSize: lyricItem.mainPixelSize
+                                font.weight: lyricItem.isActive ? Font.Bold : Font.Medium
+                                style: Text.Outline
+                                styleColor: lyricItem.isActive ? root.activeOutlineColor : root.driftingOutlineColor
+                                color: lyricItem.isActive ? root.highlightColor : root.driftingColor
+                            }
+                            // Bright karaoke reveal sweep on the active word.
+                            Item {
+                                id: revealClip
+                                objectName: "flyingWordReveal_" + wordItem.index
+                                visible: wordItem.isCurrentWord && wordItem.progress > 0
+                                y: -4
+                                width: wordItem.width * wordItem.progress
+                                height: wordItem.height + 8
+                                clip: true
+
+                                Text {
+                                    objectName: "flyingWordHighlightText_" + wordItem.index
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: wordItem.modelData.text
+                                    textFormat: Text.PlainText
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: lyricItem.mainPixelSize
+                                    font.weight: lyricItem.isActive ? Font.Bold : Font.Medium
+                                    style: Text.Outline
+                                    styleColor: root.activeOutlineColor
+                                    color: root.currentWordColor
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Plain text fallback (used only when words list is empty).
                 Text {
-                    x: 3; y: 5
+                    visible: !lyricItem.hasWords
+                    x: 2; y: 4
                     width: parent.width
                     text: lyricItem.text
                     textFormat: Text.PlainText
                     font.family: Theme.fontFamily
                     font.pixelSize: lyricItem.mainPixelSize
                     font.weight: lyricItem.isActive ? Font.Bold : Font.Medium
-                    color: "#46000000"
+                    color: lyricItem.isActive ? "#66000000" : "#44000000"
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
                 }
                 Text {
-                    x: 1; y: 2
+                    visible: !lyricItem.hasWords && lyricItem.isActive
                     width: parent.width
                     text: lyricItem.text
                     textFormat: Text.PlainText
                     font.family: Theme.fontFamily
                     font.pixelSize: lyricItem.mainPixelSize
                     font.weight: lyricItem.isActive ? Font.Bold : Font.Medium
-                    color: "#88000000"
+                    style: Text.Outline
+                    styleColor: root.activeGlowColor
+                    color: root.activeGlowColor
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
+                    opacity: 0.85
                 }
                 Text {
                     id: primaryMain
+                    objectName: "flyingPlainPrimary"
+                    visible: !lyricItem.hasWords
                     width: parent.width
                     text: lyricItem.text
                     textFormat: Text.PlainText
                     font.family: Theme.fontFamily
                     font.pixelSize: lyricItem.mainPixelSize
                     font.weight: lyricItem.isActive ? Font.Bold : Font.Medium
-                    color: lyricItem.isActive ? Theme.textPrimary : Theme.textSecondary
+                    style: Text.Outline
+                    styleColor: lyricItem.isActive ? root.activeOutlineColor : root.driftingOutlineColor
+                    color: lyricItem.isActive ? root.highlightColor : root.driftingColor
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
                 }
@@ -226,41 +376,30 @@ Item {
                 // Bilingual merged secondary line (e.g., translation / romaji).
                 Text {
                     visible: lyricItem.secondaryText.length > 0
-                    x: 2; y: primaryMain.implicitHeight + 13
+                    x: 1; y: lyricItem.primaryHeight + 12
                     width: parent.width
                     text: lyricItem.secondaryText
                     textFormat: Text.PlainText
                     font.family: Theme.fontFamily
                     font.pixelSize: lyricItem.subPixelSize
                     font.weight: Font.Normal
-                    color: "#52000000"
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.WordWrap
-                }
-                Text {
-                    visible: lyricItem.secondaryText.length > 0
-                    x: 1; y: primaryMain.implicitHeight + 11
-                    width: parent.width
-                    text: lyricItem.secondaryText
-                    textFormat: Text.PlainText
-                    font.family: Theme.fontFamily
-                    font.pixelSize: lyricItem.subPixelSize
-                    font.weight: Font.Normal
-                    color: "#78000000"
+                    color: "#66000000"
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
                 }
                 Text {
                     id: secondaryMain
                     visible: lyricItem.secondaryText.length > 0
-                    y: primaryMain.implicitHeight + 10
+                    y: lyricItem.primaryHeight + 10
                     width: parent.width
                     text: lyricItem.secondaryText
                     textFormat: Text.PlainText
                     font.family: Theme.fontFamily
                     font.pixelSize: lyricItem.subPixelSize
                     font.weight: Font.Normal
-                    color: lyricItem.isActive ? Theme.textSecondary : Theme.textMuted
+                    style: Text.Outline
+                    styleColor: "#b0120d1c"
+                    color: lyricItem.isActive ? "#f5f1fa" : root.driftingColor
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
                 }
@@ -279,10 +418,12 @@ Item {
             textFormat: Text.PlainText
             font.family: Theme.fontFamily
             font.pixelSize: root.compact ? 15 : 18
-            color: Theme.textMuted
+            style: Text.Outline
+            styleColor: "#b0120d1c"
+            color: "#e6e0f0"
             horizontalAlignment: Text.AlignHCenter
             elide: Text.ElideRight
-            opacity: 0.78
+            opacity: 0.85
         }
     }
 

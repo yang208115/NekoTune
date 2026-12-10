@@ -1115,6 +1115,7 @@ class WallpaperTest final : public QObject {
         // KRC word-only fallback line at t=25000.
         rawLines.append(QVariantMap{
             {"time_ms", 25000},
+            {"duration_ms", 700},
             {"text", ""},
             {"words", QVariantList{QVariantMap{{"time_ms", 25000}, {"duration_ms", 300}, {"text", "逐字"}},
                                    QVariantMap{{"time_ms", 25300}, {"duration_ms", 400}, {"text", "歌词"}}}}});
@@ -1128,7 +1129,44 @@ class WallpaperTest final : public QObject {
         QCOMPARE(controller.mergedLineAt(0).value("text").toString(), QString("Line 0"));
         QCOMPARE(controller.mergedLineAt(0).value("secondary_text").toString(), QString("第 0 行译文"));
         QCOMPARE(controller.mergedLineAt(1).value("secondary_text").toString(), QString("第 1 行译文"));
-        QCOMPARE(controller.mergedLineAt(20).value("text").toString(), QString("逐字歌词"));
+        const QVariantMap krcLine = controller.mergedLineAt(20);
+        QCOMPARE(krcLine.value("text").toString(), QString("逐字歌词"));
+        QCOMPARE(krcLine.value("duration_ms").toLongLong(), 700);
+        const QVariantList krcWords = krcLine.value("words").toList();
+        QCOMPARE(krcWords.size(), 2);
+        QCOMPARE(krcWords.at(0).toMap().value("text").toString(), QString("逐字"));
+        QCOMPARE(krcWords.at(0).toMap().value("time_ms").toLongLong(), 25000);
+        QCOMPARE(krcWords.at(0).toMap().value("duration_ms").toLongLong(), 300);
+        QCOMPARE(krcWords.at(1).toMap().value("text").toString(), QString("歌词"));
+        QCOMPARE(krcWords.at(1).toMap().value("time_ms").toLongLong(), 25300);
+        QCOMPARE(krcWords.at(1).toMap().value("duration_ms").toLongLong(), 400);
+
+        // Bilingual merging preserves words regardless of order (KRC+trans and trans+KRC) and keeps spaces.
+        const auto bilingualKrcFirst = FlyingLyricsController::mergeLyricLines(QVariantList{
+            QVariantMap{
+                {"time_ms", 1000},
+                {"text", "Hello world"},
+                {"words", QVariantList{QVariantMap{{"time_ms", 1000}, {"duration_ms", 400}, {"text", "Hello "}},
+                                       QVariantMap{{"time_ms", 1400}, {"duration_ms", 500}, {"text", "world"}}}}},
+            QVariantMap{{"time_ms", 1005}, {"text", "你好世界"}}});
+        QCOMPARE(bilingualKrcFirst.size(), size_t(1));
+        QCOMPARE(bilingualKrcFirst[0].primaryText, QString("Hello world"));
+        QCOMPARE(bilingualKrcFirst[0].secondaryText, QString("你好世界"));
+        QCOMPARE(bilingualKrcFirst[0].words.size(), 2);
+        QCOMPARE(bilingualKrcFirst[0].words.at(0).toMap().value("text").toString(), QString("Hello "));
+
+        const auto bilingualTransFirst = FlyingLyricsController::mergeLyricLines(QVariantList{
+            QVariantMap{{"time_ms", 1000}, {"text", "你好世界"}},
+            QVariantMap{
+                {"time_ms", 1010},
+                {"text", "Hello world"},
+                {"words", QVariantList{QVariantMap{{"time_ms", 1000}, {"duration_ms", 400}, {"text", "Hello "}},
+                                       QVariantMap{{"time_ms", 1400}, {"duration_ms", 500}, {"text", "world"}}}}}});
+        QCOMPARE(bilingualTransFirst.size(), size_t(1));
+        QCOMPARE(bilingualTransFirst[0].primaryText, QString("Hello world"));
+        QCOMPARE(bilingualTransFirst[0].secondaryText, QString("你好世界"));
+        QCOMPARE(bilingualTransFirst[0].words.size(), 2);
+        QCOMPARE(bilingualTransFirst[0].words.at(0).toMap().value("text").toString(), QString("Hello "));
 
         // 2. Rapid line switches transition old active lines to drifting and cap total <= 12.
         for (int i = 0; i < 20; ++i) {
@@ -1151,10 +1189,16 @@ class WallpaperTest final : public QObject {
         QCOMPARE(controller.updateIntervalMs(), 16);
 
         // 3. Pause -> drifting lyrics keep animating until faded out -> automatic 0 FPS sleep!
+        const double beforeStepPos = controller.shownPosition();
+        controller.stepForTesting(0.1);
+        QVERIFY(controller.shownPosition() > beforeStepPos);
+
         controller.setPlaying(false);
+        const double pausedPos = controller.shownPosition();
         QVERIFY(controller.timerRunning()); // Still fading drifting lyrics.
         for (int step = 0; step < 80 && controller.timerRunning(); ++step)
             controller.stepForTesting(0.1);
+        QCOMPARE(controller.shownPosition(), pausedPos);
         QCOMPARE(controller.driftingCount(), 0);
         QCOMPARE(controller.visibleLyricCount(), 1); // Active lyric settled cleanly in center.
         QVERIFY(!controller.timerRunning());
@@ -1163,6 +1207,7 @@ class WallpaperTest final : public QObject {
         // 4. Song change clears all lyrics and isolates late lyrics from previous track.
         controller.setPlaying(true);
         controller.setSong({{"resource_key", "track-fly-2"}, {"title", "Next Song"}});
+        QCOMPARE(controller.shownPosition(), 0.0);
         QCOMPARE(controller.visibleLyricCount(), 0);
         QCOMPARE(controller.activeIndex(), -1);
         // Late lyrics from track-fly-1 must be ignored.
@@ -1172,13 +1217,16 @@ class WallpaperTest final : public QObject {
         QCOMPARE(controller.mergedLineCount(), 0);
         QCOMPARE(controller.visibleLyricCount(), 0);
 
-        // Reduced motion disables drifting and sleeps immediately on pause.
+        // Reduced motion disables drifting, anchors shownPosition, and sleeps immediately on pause.
         controller.setLyrics({{"track_id", "track-fly-2"},
                               {"state", "ready"},
                               {"document", QVariantMap{{"lines", rawLines}}}});
         controller.setPosition(100);
         controller.setReducedMotion(true);
         controller.setPosition(1100);
+        QCOMPARE(controller.shownPosition(), 1100.0);
+        controller.stepForTesting(0.1);
+        QCOMPARE(controller.shownPosition(), 1100.0);
         QCOMPARE(controller.driftingCount(), 0);
         controller.setPlaying(false);
         QVERIFY(!controller.timerRunning());
@@ -1230,6 +1278,152 @@ class WallpaperTest final : public QObject {
         QVERIFY(!ctrl->timerRunning());
         QCOMPARE(window(), first.data());
         QCOMPARE(window()->winId(), nativeId);
+    }
+
+    void flyingStyleWordByWordHighlightAndDrifting() {
+        setup();
+        auto message = snapshot();
+        auto data = message.value("data").toObject();
+        data["state"] = "paused";
+        data["position"] = 1500;
+        data["playback_rate"] = 1.0;
+        data["lyrics"] = QJsonObject{
+            {"track_id", "track-a"},
+            {"state", "ready"},
+            {"document",
+             QJsonObject{
+                 {"lines",
+                  QJsonArray{
+                      QJsonObject{
+                          {"time_ms", 1000},
+                          {"duration_ms", 3000},
+                          {"text", "星光落入眼眸"},
+                          {"words",
+                           QJsonArray{
+                               QJsonObject{{"time_ms", 1000}, {"duration_ms", 1000}, {"text", "星光"}},
+                               QJsonObject{{"time_ms", 2000}, {"duration_ms", 1000}, {"text", "落入"}},
+                               QJsonObject{{"time_ms", 3000}, {"duration_ms", 1000}, {"text", "眼眸"}}}}},
+                      QJsonObject{{"time_ms", 6000}, {"text", "Ordinary LRC line"}}}}}}};
+        message["data"] = data;
+        send(message);
+        QTRY_VERIFY(m_manager->dataReady());
+        QVERIFY(m_manager->setOption("style", "flying"));
+        QVERIFY(m_manager->setOption("enabled", true));
+        QTRY_COMPARE(m_manager->runningCount(), 1);
+
+        auto *flyingView = window()->findChild<QQuickItem *>("flyingLyricsWallpaper");
+        QVERIFY(flyingView);
+        auto *ctx = window()->property("wallpaperData").value<QObject *>();
+        QVERIFY(ctx);
+        auto *ctrl = qobject_cast<FlyingLyricsController *>(ctx->property("flyingLyrics").value<QObject *>());
+        QVERIFY(ctrl);
+        QTRY_COMPARE(ctrl->activeIndex(), 0);
+        QTRY_VERIFY(ctrl->visibleLyricCount() == 1);
+        auto findVisualChild = [](auto &self, QQuickItem *rootItem, const QString &name) -> QQuickItem * {
+            if (!rootItem)
+                return nullptr;
+            if (rootItem->objectName() == name)
+                return rootItem;
+            const auto children = rootItem->childItems();
+            for (QQuickItem *child : children) {
+                if (QQuickItem *found = self(self, child, name))
+                    return found;
+            }
+            return nullptr;
+        };
+        auto findAllVisualChildren = [](auto &self, QQuickItem *rootItem, const QString &name,
+                                        QList<QQuickItem *> &out) -> void {
+            if (!rootItem)
+                return;
+            if (rootItem->objectName() == name)
+                out.append(rootItem);
+            const auto children = rootItem->childItems();
+            for (QQuickItem *child : children)
+                self(self, child, name, out);
+        };
+
+        QQuickItem *activeItem = nullptr;
+        QTRY_VERIFY((activeItem = findVisualChild(findVisualChild, flyingView, QStringLiteral("flyingActiveLyricItem"))) != nullptr);
+        QQuickItem *wordFlow = nullptr;
+        QTRY_VERIFY((wordFlow = findVisualChild(findVisualChild, activeItem, QStringLiteral("flyingWordFlow"))) &&
+                    wordFlow->isVisible());
+        QQuickItem *word0 = nullptr;
+        QQuickItem *word1 = nullptr;
+        QQuickItem *word2 = nullptr;
+        QTRY_VERIFY((word0 = findVisualChild(findVisualChild, activeItem, QStringLiteral("flyingWord_0"))) != nullptr);
+        QTRY_VERIFY((word1 = findVisualChild(findVisualChild, activeItem, QStringLiteral("flyingWord_1"))) != nullptr);
+        QTRY_VERIFY((word2 = findVisualChild(findVisualChild, activeItem, QStringLiteral("flyingWord_2"))) != nullptr);
+        QTRY_VERIFY(word0->width() > 0.0 && word1->width() > 0.0 && word2->width() > 0.0);
+
+        QTRY_VERIFY(word0->property("appeared").toBool());
+        QTRY_VERIFY(word0->property("isCurrentWord").toBool());
+        QTRY_COMPARE(word0->property("opacity").toDouble(), 1.0);
+        QVERIFY(!word1->property("appeared").toBool());
+        QCOMPARE(word1->property("opacity").toDouble(), 0.0);
+        QVERIFY(!word2->property("appeared").toBool());
+        QCOMPARE(word2->property("opacity").toDouble(), 0.0);
+        QTRY_VERIFY(qAbs(word0->property("progress").toDouble() - 0.5) < 0.02);
+
+        auto *reveal0 = findVisualChild(findVisualChild, word0, QStringLiteral("flyingWordReveal_0"));
+        auto *reveal1 = findVisualChild(findVisualChild, word1, QStringLiteral("flyingWordReveal_1"));
+        auto *glow0 = findVisualChild(findVisualChild, word0, QStringLiteral("flyingWordGlow_0"));
+        QVERIFY(reveal0 && reveal1 && glow0);
+        QTRY_VERIFY(reveal0->isVisible());
+        QTRY_VERIFY(glow0->isVisible());
+        QTRY_VERIFY(reveal0->width() > 0.0 && reveal0->width() < word0->width());
+        QVERIFY(!reveal1->isVisible());
+
+        auto *highlightText0 = findVisualChild(findVisualChild, word0, QStringLiteral("flyingWordHighlightText_0"));
+        QVERIFY(highlightText0);
+        const QColor currentWordColor = flyingView->property("currentWordColor").value<QColor>();
+        const QColor highlightColor = flyingView->property("highlightColor").value<QColor>();
+        QCOMPARE(highlightText0->property("color").value<QColor>(), currentWordColor);
+        QVERIFY(currentWordColor != highlightColor);
+
+        // Advance to middle of second word: word0 stays visible, word1 appears & glows, word2 still hidden.
+        send({{"event", "player.position_changed"}, {"position", 2500}});
+        QTRY_VERIFY(!word0->property("isCurrentWord").toBool());
+        QVERIFY(word0->property("appeared").toBool());
+        QCOMPARE(word0->property("opacity").toDouble(), 1.0);
+        QVERIFY(!reveal0->isVisible());
+
+        QTRY_VERIFY(word1->property("appeared").toBool());
+        QTRY_VERIFY(word1->property("isCurrentWord").toBool());
+        QTRY_COMPARE(word1->property("opacity").toDouble(), 1.0);
+        QTRY_VERIFY(qAbs(word1->property("progress").toDouble() - 0.5) < 0.02);
+        QTRY_VERIFY(reveal1->isVisible());
+        QTRY_VERIFY(reveal1->width() > 0.0 && reveal1->width() < word1->width());
+
+        QVERIFY(!word2->property("appeared").toBool());
+        QCOMPARE(word2->property("opacity").toDouble(), 0.0);
+
+        // Advance to second line (ordinary LRC at 6000ms):
+        // - Old KRC line drifts with all words visible and no active karaoke reveals.
+        // - Ordinary LRC line also tokenizes and reveals word-by-word!
+        send({{"event", "player.position_changed"}, {"position", 6020}});
+        QTRY_COMPARE(ctrl->activeIndex(), 1);
+        QTRY_COMPARE(ctrl->driftingCount(), 1);
+        QTRY_VERIFY(word0->property("appeared").toBool());
+        QVERIFY(word1->property("appeared").toBool());
+        QVERIFY(word2->property("appeared").toBool());
+        QTRY_VERIFY(!reveal0->isVisible());
+        QVERIFY(!reveal1->isVisible());
+
+        QQuickItem *lrcActiveItem = nullptr;
+        QTRY_VERIFY((lrcActiveItem = findVisualChild(findVisualChild, flyingView, QStringLiteral("flyingActiveLyricItem"))) &&
+                    lrcActiveItem != activeItem);
+        QQuickItem *lrcWord0 = nullptr;
+        QQuickItem *lrcWord2 = nullptr;
+        QTRY_VERIFY((lrcWord0 = findVisualChild(findVisualChild, lrcActiveItem, QStringLiteral("flyingWord_0"))) != nullptr);
+        QTRY_VERIFY((lrcWord2 = findVisualChild(findVisualChild, lrcActiveItem, QStringLiteral("flyingWord_2"))) != nullptr);
+        QTRY_VERIFY(lrcWord0->property("appeared").toBool());
+        QVERIFY(!lrcWord2->property("appeared").toBool());
+        QCOMPARE(lrcWord2->property("opacity").toDouble(), 0.0);
+
+        send({{"event", "player.position_changed"}, {"position", 7000}});
+        QTRY_VERIFY(lrcWord2->property("appeared").toBool());
+        QTRY_COMPARE(lrcWord2->property("opacity").toDouble(), 1.0);
+        Q_UNUSED(findAllVisualChildren);
     }
 
     void nativeWallpaper() {

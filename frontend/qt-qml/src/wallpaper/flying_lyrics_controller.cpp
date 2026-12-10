@@ -30,6 +30,68 @@ QString extractLineText(const QVariantMap &lineMap) {
     return combined.trimmed();
 }
 
+QVariantList extractLineWords(const QVariantMap &lineMap, qint64 fallbackTimeMs) {
+    const QVariantList rawWords = lineMap.value(QStringLiteral("words")).toList();
+    if (rawWords.isEmpty())
+        return {};
+    QVariantList normalized;
+    normalized.reserve(rawWords.size());
+    for (const QVariant &wordVar : rawWords) {
+        const QVariantMap wordMap = wordVar.toMap();
+        const QString text = wordMap.value(QStringLiteral("text")).toString();
+        if (text.isEmpty())
+            continue;
+        const QVariant timeVar = wordMap.value(QStringLiteral("time_ms"));
+        const double rawTime = timeVar.isValid() ? timeVar.toDouble() : static_cast<double>(fallbackTimeMs);
+        const qint64 wordTimeMs =
+            std::isfinite(rawTime) ? static_cast<qint64>(std::llround(rawTime)) : fallbackTimeMs;
+        const double rawDuration = wordMap.value(QStringLiteral("duration_ms")).toDouble();
+        const qint64 durationMs =
+            std::isfinite(rawDuration) ? std::max<qint64>(0, static_cast<qint64>(std::llround(rawDuration))) : 0;
+        normalized.append(QVariantMap{
+            {QStringLiteral("text"), text},
+            {QStringLiteral("time_ms"), wordTimeMs},
+            {QStringLiteral("duration_ms"), durationMs},
+        });
+    }
+    return normalized;
+}
+
+QStringList tokenizeLineForWordReveal(const QString &text) {
+    QStringList tokens;
+    const int n = text.size();
+    int i = 0;
+    auto isAsciiWordChar = [](QChar ch) {
+        return (ch >= QLatin1Char('a') && ch <= QLatin1Char('z')) ||
+               (ch >= QLatin1Char('A') && ch <= QLatin1Char('Z')) ||
+               (ch >= QLatin1Char('0') && ch <= QLatin1Char('9')) ||
+               ch == QLatin1Char('\'') || ch == QLatin1Char('-');
+    };
+    while (i < n) {
+        const QChar ch = text.at(i);
+        if (ch.isSpace()) {
+            if (!tokens.isEmpty())
+                tokens.back() += ch;
+            ++i;
+            continue;
+        }
+        int end = i;
+        if (isAsciiWordChar(ch)) {
+            while (end < n && isAsciiWordChar(text.at(end)))
+                ++end;
+        } else if (ch.isHighSurrogate() && i + 1 < n && text.at(i + 1).isLowSurrogate()) {
+            end = i + 2;
+        } else {
+            end = i + 1;
+        }
+        while (end < n && text.at(end) == QLatin1Char(' '))
+            ++end;
+        tokens.append(text.mid(i, end - i));
+        i = end;
+    }
+    return tokens;
+}
+
 QString firstNonEmptyLine(const QString &plainText) {
     const QStringList parts = plainText.split(QLatin1Char('\n'));
     for (const QString &part : parts) {
@@ -71,6 +133,14 @@ QVariant FlyingLyricListModel::data(const QModelIndex &index, int role) const {
         return item.text;
     case SecondaryTextRole:
         return item.secondaryText;
+    case WordsRole:
+        return item.words;
+    case HasWordsRole:
+        return !item.words.isEmpty();
+    case TimeMsRole:
+        return item.timeMs;
+    case DurationMsRole:
+        return item.durationMs;
     case XRole:
         return item.x;
     case YRole:
@@ -95,6 +165,10 @@ QHash<int, QByteArray> FlyingLyricListModel::roleNames() const {
         {IdRole, "lyricId"},
         {TextRole, "text"},
         {SecondaryTextRole, "secondaryText"},
+        {WordsRole, "words"},
+        {HasWordsRole, "hasWords"},
+        {TimeMsRole, "timeMs"},
+        {DurationMsRole, "durationMs"},
         {XRole, "posX"},
         {YRole, "posY"},
         {OpacityRole, "itemOpacity"},
@@ -271,6 +345,7 @@ void FlyingLyricsController::setActive(bool active) {
     } else {
         syncFromContext();
         updateParticlePositions(0.0, false);
+        updateShownPosition(m_reducedMotion ? m_anchorPositionMs : interpolatedPositionMs());
         updateActiveLine(interpolatedPositionMs());
     }
     updateTimerState();
@@ -300,6 +375,7 @@ void FlyingLyricsController::setReducedMotion(bool reducedMotion) {
         }
         m_lyricsModel.notifyAllGeometryChanged();
         emit metricsChanged();
+        updateShownPosition(m_anchorPositionMs);
     }
     updateParticlePositions(0.0, false);
     updateTimerState();
@@ -356,6 +432,7 @@ void FlyingLyricsController::setSong(const QVariantMap &song) {
     m_hasPositionClock = false;
 
     clearLyricsVisuals();
+    updateShownPosition(0.0);
     m_trackTransition =
         (!m_active || !hadPreviousSong || m_reducedMotion || m_intensity <= 0.0 || nextId.isEmpty())
             ? 1.0
@@ -424,6 +501,7 @@ void FlyingLyricsController::setPosition(double positionMs) {
     }
     if (m_active)
         updateActiveLine(m_anchorPositionMs);
+    updateShownPosition(m_anchorPositionMs);
     updateTimerState();
 }
 
@@ -449,6 +527,7 @@ void FlyingLyricsController::setPlaying(bool playing) {
         m_anchorPositionMs = interpolatedPositionMs();
         m_virtualElapsedMs = 0.0;
         m_hasPositionClock = false;
+        updateShownPosition(m_anchorPositionMs);
     }
     m_playing = playing;
     if (m_playing && m_updating) {
@@ -466,6 +545,7 @@ void FlyingLyricsController::setUpdating(bool updating) {
         m_anchorPositionMs = interpolatedPositionMs();
         m_virtualElapsedMs = 0.0;
         m_hasPositionClock = false;
+        updateShownPosition(m_anchorPositionMs);
     }
     m_updating = updating;
     if (m_playing && m_updating) {
@@ -520,6 +600,7 @@ void FlyingLyricsController::setPreferences(const QVariantMap &preferences) {
         }
         m_lyricsModel.notifyAllGeometryChanged();
         emit metricsChanged();
+        updateShownPosition(m_anchorPositionMs);
     }
 
     updateParticlePositions(0.0, false);
@@ -531,7 +612,9 @@ void FlyingLyricsController::setPreferences(const QVariantMap &preferences) {
 std::vector<MergedLyricLine> FlyingLyricsController::mergeLyricLines(const QVariantList &rawLines) {
     struct IndexedEntry {
         qint64 timeMs = 0;
+        qint64 durationMs = 0;
         QString text;
+        QVariantList words;
     };
 
     std::vector<IndexedEntry> parsed;
@@ -543,7 +626,11 @@ std::vector<MergedLyricLine> FlyingLyricsController::mergeLyricLines(const QVari
             continue;
         const double rawTime = map.value(QStringLiteral("time_ms")).toDouble();
         const qint64 timeMs = std::isfinite(rawTime) ? static_cast<qint64>(std::llround(rawTime)) : 0;
-        parsed.push_back(IndexedEntry{timeMs, text});
+        const double rawDuration = map.value(QStringLiteral("duration_ms")).toDouble();
+        const qint64 durationMs =
+            std::isfinite(rawDuration) ? std::max<qint64>(0, static_cast<qint64>(std::llround(rawDuration))) : 0;
+        QVariantList words = extractLineWords(map, timeMs);
+        parsed.push_back(IndexedEntry{timeMs, durationMs, text, std::move(words)});
     }
 
     std::stable_sort(parsed.begin(), parsed.end(),
@@ -554,15 +641,29 @@ std::vector<MergedLyricLine> FlyingLyricsController::mergeLyricLines(const QVari
     for (const auto &entry : parsed) {
         if (!merged.empty() &&
             std::llabs(entry.timeMs - merged.back().timeMs) <= kBilingualMergeToleranceMs) {
-            if (entry.text == merged.back().primaryText)
+            auto &back = merged.back();
+            if (back.words.isEmpty() && !entry.words.isEmpty()) {
+                if (entry.text != back.primaryText) {
+                    if (back.secondaryText.isEmpty()) {
+                        back.secondaryText = back.primaryText;
+                    } else if (!back.secondaryText.split(QLatin1Char('\n')).contains(back.primaryText)) {
+                        back.secondaryText = back.primaryText + QLatin1Char('\n') + back.secondaryText;
+                    }
+                    back.primaryText = entry.text;
+                }
+                back.words = entry.words;
+                back.durationMs = entry.durationMs;
                 continue;
-            if (merged.back().secondaryText.isEmpty()) {
-                merged.back().secondaryText = entry.text;
-            } else if (!merged.back().secondaryText.split(QLatin1Char('\n')).contains(entry.text)) {
-                merged.back().secondaryText += QLatin1Char('\n') + entry.text;
+            }
+            if (entry.text == back.primaryText)
+                continue;
+            if (back.secondaryText.isEmpty()) {
+                back.secondaryText = entry.text;
+            } else if (!back.secondaryText.split(QLatin1Char('\n')).contains(entry.text)) {
+                back.secondaryText += QLatin1Char('\n') + entry.text;
             }
         } else {
-            merged.push_back(MergedLyricLine{entry.timeMs, entry.text, {}});
+            merged.push_back(MergedLyricLine{entry.timeMs, entry.durationMs, entry.text, {}, entry.words});
         }
     }
     return merged;
@@ -574,8 +675,10 @@ QVariantMap FlyingLyricsController::mergedLineAt(int index) const {
     const auto &line = m_mergedLines[static_cast<size_t>(index)];
     return {
         {QStringLiteral("time_ms"), line.timeMs},
+        {QStringLiteral("duration_ms"), line.durationMs},
         {QStringLiteral("text"), line.primaryText},
         {QStringLiteral("secondary_text"), line.secondaryText},
+        {QStringLiteral("words"), line.words},
     };
 }
 
@@ -630,6 +733,51 @@ double FlyingLyricsController::interpolatedPositionMs() const {
     const double elapsed = m_hasPositionClock ? static_cast<double>(m_positionClock.elapsed())
                                               : m_virtualElapsedMs;
     return m_anchorPositionMs + std::max(0.0, elapsed) * m_playbackRate;
+}
+
+void FlyingLyricsController::updateShownPosition(double positionMs) {
+    const double clamped = std::max(0.0, std::isfinite(positionMs) ? positionMs : 0.0);
+    if (std::abs(m_shownPositionMs - clamped) < 0.25)
+        return;
+    m_shownPositionMs = clamped;
+    emit shownPositionChanged();
+}
+
+QVariantList FlyingLyricsController::buildDisplayWords(int lineIndex) const {
+    if (lineIndex < 0 || lineIndex >= static_cast<int>(m_mergedLines.size()))
+        return {};
+    const auto &line = m_mergedLines[static_cast<size_t>(lineIndex)];
+    if (!line.words.isEmpty())
+        return line.words;
+
+    const QStringList tokens = tokenizeLineForWordReveal(line.primaryText);
+    if (tokens.isEmpty())
+        return {};
+
+    const double gapMs = (lineIndex + 1 < static_cast<int>(m_mergedLines.size()))
+                             ? static_cast<double>(m_mergedLines[static_cast<size_t>(lineIndex + 1)].timeMs -
+                                                   line.timeMs)
+                             : 3000.0;
+    const int count = tokens.size();
+    double spanMs = count * 100.0;
+    if (gapMs > 0.0) {
+        const double maxSpan = std::max(260.0, gapMs * 0.72);
+        const double targetSpan = std::min(maxSpan, count * 130.0);
+        spanMs = std::clamp(targetSpan, std::min(maxSpan, 300.0), maxSpan);
+    }
+
+    QVariantList result;
+    result.reserve(count);
+    const qint64 perWordDur = std::max<qint64>(80, static_cast<qint64>(std::llround(spanMs / count)));
+    for (int k = 0; k < count; ++k) {
+        const qint64 wordTime = line.timeMs + static_cast<qint64>(std::llround(spanMs * k / count));
+        result.append(QVariantMap{
+            {QStringLiteral("text"), tokens.at(k)},
+            {QStringLiteral("time_ms"), wordTime},
+            {QStringLiteral("duration_ms"), perWordDur},
+        });
+    }
+    return result;
 }
 
 void FlyingLyricsController::updateActiveLine(double positionMs) {
@@ -724,8 +872,11 @@ void FlyingLyricsController::spawnActiveLyric(int lineIndex) {
     FlyingLyricListModel::Item item;
     item.id = m_nextItemId++;
     item.lineIndex = lineIndex;
+    item.timeMs = line.timeMs;
+    item.durationMs = line.durationMs;
     item.text = line.primaryText;
     item.secondaryText = line.secondaryText;
+    item.words = buildDisplayWords(lineIndex);
 
     // Keep the center safe zone comfortably above the bottom track card.
     const double safeCenterX = w * 0.50;
@@ -873,6 +1024,12 @@ void FlyingLyricsController::advanceSimulation(double dtSeconds, bool advancePla
 
     if (m_playing && m_lyricsEnabled && !m_mergedLines.empty())
         updateActiveLine(interpolatedPositionMs());
+
+    if (m_playing && m_updating) {
+        updateShownPosition(m_reducedMotion ? m_anchorPositionMs : interpolatedPositionMs());
+    } else {
+        updateShownPosition(m_anchorPositionMs);
+    }
 
     // Advance track-switch fade-in transition.
     if (m_trackTransition < 1.0) {
