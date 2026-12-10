@@ -10,6 +10,8 @@ add_library(nekotune_domain STATIC
     domain/lyrics/lrc_parser.cpp
     domain/lyrics/lyrics_provider.h
     domain/lyrics/lyrics_types.cpp
+    domain/navidrome/navidrome_backend.h
+    domain/navidrome/navidrome_types.h
     domain/playback/audio_signal_path.cpp
     domain/playback/playback_backend.h
     domain/playback/player_queue.cpp
@@ -81,6 +83,13 @@ add_library(nekotune_infrastructure STATIC
     infrastructure/lyrics/lyrics_cache.cpp
     infrastructure/lyrics/lyrics_storage.cpp
     infrastructure/lyrics/sidecar_store.cpp
+    infrastructure/navidrome/navidrome_backend.cpp
+    infrastructure/navidrome/navidrome_lyrics_provider.cpp
+    infrastructure/navidrome/navidrome_proxy.cpp
+    infrastructure/navidrome/navidrome_settings.cpp
+    infrastructure/navidrome/navidrome_sync_state.cpp
+    infrastructure/navidrome/navidrome_uploader.cpp
+    infrastructure/navidrome/subsonic_client.cpp
     infrastructure/playback/audio_output_devices.cpp
     infrastructure/playback/impulse_file.cpp
     infrastructure/playback/pcm_decoder.cpp
@@ -120,6 +129,8 @@ add_library(nekotune_application STATIC
     application/lyrics/cover_service.cpp
     application/lyrics/lyrics_controller.cpp
     application/lyrics/lyrics_service.cpp
+    application/navidrome/navidrome_scrobbler.cpp
+    application/navidrome/navidrome_service.cpp
     application/playback/playback_order_service.cpp
     application/playback/shuffle_strategy_service.cpp
     application/playback/audio_output_service.cpp
@@ -136,6 +147,7 @@ add_library(nekotune_ipc STATIC
     ipc/api/extensions_api.cpp
     ipc/api/appearance_api.cpp
     ipc/api/music_api.cpp
+    ipc/api/navidrome_api.cpp
     ipc/audio_telemetry_publisher.cpp
     ipc/ipc_router.cpp
     ipc/ipc_server.cpp

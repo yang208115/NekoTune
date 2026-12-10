@@ -54,8 +54,13 @@ LyricsQuery LyricsController::query() const {
     auto state = m_player.snapshot();
     if (!state.song)
         return {};
-    return {state.metadata.title, state.metadata.artist, state.metadata.album, state.duration,
-            state.song->metadata.resourceKey()};
+    return {state.metadata.title,
+            state.metadata.artist,
+            state.metadata.album,
+            state.duration,
+            state.song->metadata.resourceKey(),
+            state.song->metadata.providerId,
+            state.song->metadata.providerTrackId};
 }
 // Clear the presentation snapshot immediately for the new revision.
 // The worker receives a copied queue item, not live player references.

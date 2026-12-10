@@ -14,7 +14,7 @@
 namespace nekotune::themes {
 namespace {
 const QStringList modes{"light", "dark"};
-const QStringList pageIds{"home", "library", "queue", "lyrics", "settings", "extensions", "music_sources", "lyrics_debug"};
+const QStringList pageIds{"home", "library", "queue", "lyrics", "settings", "extensions", "music_sources", "navidrome", "lyrics_debug"};
 const QStringList uiSlots{"background", "shell", "bottomPlayer"};
 bool isObject(const QVariant &value) { return value.typeId() == QMetaType::QVariantMap; }
 bool isNumber(const QVariant &value) {

@@ -23,6 +23,8 @@ struct LyricsQuery {
     QString album;
     qint64 durationMs = 0;
     QString trackId;
+    QString providerId;
+    QString providerTrackId;
 };
 
 /// May carry KRC, LRC or plain text; instrumental is a valid result even without lyric text.

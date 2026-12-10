@@ -1,7 +1,9 @@
 #include "ipc/api/api_context.h"
+#include "application/navidrome/navidrome_service.h"
 #include "audio/eq_json.h"
 #include "audio_engine/eq_presets.h"
 #include <QFileInfo>
+#include "ipc/api/navidrome_api.h"
 #include "ipc/serialization/audio_serialization.h"
 namespace nekotune {
 QJsonObject ApiContext::audioSettingsStatus() const {
@@ -84,11 +86,16 @@ QJsonObject ApiContext::withCover(QJsonObject song) const {
     if (!song.isEmpty()) {
         const auto path = song.value("path").toString().isEmpty() ? song.value("first_path").toString()
                                                                   : song.value("path").toString();
+        const auto rawCover = song.value("cover_url").toString();
         const auto resolved =
             covers.resolve(path, song.value("resource_key").toString(song.value("song_hash").toString()));
-        if (song.value("source").toObject().value("kind") != "extension" ||
-            song.value("cover_url").toString().isEmpty() || !resolved.isEmpty())
+        if (!resolved.isEmpty()) {
             song.insert("cover_url", resolved);
+        } else if (rawCover.startsWith(QLatin1String("navidrome-cover://")) && navidrome) {
+            song.insert("cover_url", navidrome->resolveCoverUrl(rawCover));
+        } else if (song.value("source").toObject().value("kind") != "extension" || rawCover.isEmpty()) {
+            song.insert("cover_url", resolved);
+        }
     }
     return song;
 }
@@ -127,6 +134,11 @@ QJsonObject ApiContext::status() const {
     state.insert("lyrics", toJson(lyrics.snapshot()));
     if (audioOutputs)
         state.insert("audio_output", audioOutputStatus().value("audio_output"));
+    if (navidrome) {
+        auto nav = navidromeServersPayload(*navidrome);
+        nav.insert("sync", navidromeSyncStatusJson(navidrome->syncStatus()));
+        state.insert("navidrome", nav);
+    }
     return state;
 }
 QJsonObject ApiContext::queueStatus() const {

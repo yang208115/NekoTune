@@ -3,6 +3,9 @@
 #include "application/audio/pcm_service.h"
 #include "application/extensions/music_service.h"
 #include "application/library/download_service.h"
+#include "application/navidrome/navidrome_scrobbler.h"
+#include "application/navidrome/navidrome_service.h"
+#include "application/playback/composite_source_resolver.h"
 #include "application/playback/listening_history_service.h"
 #include "domain/playback/playback_backend.h"
 #include "infrastructure/ai/ai_backend.h"
@@ -13,6 +16,7 @@
 #include "infrastructure/library/loudness_analysis.h"
 #include "infrastructure/library/music_directory.h"
 #include "infrastructure/lyrics/sidecar_store.h"
+#include "infrastructure/navidrome/navidrome_backend.h"
 #include "ipc/api/api_context.h"
 #include "ipc/ipc_server.h"
 #include "ipc/audio_telemetry_publisher.h"
@@ -82,9 +86,14 @@ class BackendSession final : public QObject {
     AppearanceService m_appearance{m_extensionBackend.contributions(), AppPaths::extensionsDirectory() + "/appearance.json"};
     ExtensionService m_extensions{m_extensionBackend};
     MusicService m_musicSources;
+    NavidromeBackend m_navidromeBackend;
+    NavidromeService m_navidrome;
+    NavidromeScrobbler m_navidromeScrobbler;
+    CompositeSourceResolver m_sourceResolver;
     LibraryMaintenance m_maintenance;
     QSet<QString> m_extensionLyrics;
     QHash<QString, int> m_resourceIds;
+    bool m_navidromeLyricsRegistered = false;
     bool m_stopped = false;
 };
 } // namespace nekotune

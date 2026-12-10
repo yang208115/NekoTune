@@ -15,6 +15,7 @@ namespace nekotune {
 class ExtensionService;
 class IAppearanceBackend;
 class MusicService;
+class NavidromeService;
 class ListeningHistoryService;
 /// Non-owning service references used by feature route registration.
 /// The composition root must outlive all captured handler references.
@@ -41,6 +42,7 @@ struct ApiContext {
     ExtensionService *extensions = nullptr;
     IAppearanceBackend *appearance = nullptr;
     MusicService *music = nullptr;
+    NavidromeService *navidrome = nullptr;
     AudioOutputService *audioOutputs = nullptr;
     AudioSettingsService *audioSettings = nullptr;
     ShuffleStrategyService *shuffleStrategies = nullptr;
@@ -62,6 +64,7 @@ void registerAiApi(IpcRouter &, ApiContext &);
 void registerExtensionsApi(IpcRouter &, ApiContext &);
 void registerAppearanceApi(IpcRouter &, ApiContext &);
 void registerMusicApi(IpcRouter &, ApiContext &);
+void registerNavidromeApi(IpcRouter &, ApiContext &);
 bool positiveId(const QJsonValue &value);
 Result<int> requiredId(const QJsonObject &params, const QString &key);
 } // namespace nekotune

@@ -201,6 +201,7 @@ std::optional<SongMetadata> SongRepository::getOrCreateSong(const QString &hash,
 std::optional<SongMetadata> SongRepository::getOrCreateRemote(const SongMetadata &song) {
     if (!m_session.isReady() || song.providerId.isEmpty() || song.providerTrackId.isEmpty())
         return {};
+    auto text = [](const QString &value) { return value.isNull() ? QString("") : value; };
     QSqlQuery query(m_db);
     query.prepare("SELECT id FROM songs WHERE source_provider=:provider AND source_track_id=:track");
     query.bindValue(":provider", song.providerId);
@@ -209,22 +210,78 @@ std::optional<SongMetadata> SongRepository::getOrCreateRemote(const SongMetadata
         setError(query.lastError().text());
         return {};
     }
-    if (query.next())
-        return songById(query.value(0).toInt());
+    if (query.next()) {
+        const int existingId = query.value(0).toInt();
+        query.finish();
+        if (auto current = songById(existingId)) {
+            const bool needCover = !song.coverUrl.isEmpty() && current->coverUrl != song.coverUrl;
+            const bool needMeta = (current->customTitle.isEmpty() && !song.customTitle.isEmpty()) ||
+                                  (current->artist.isEmpty() && !song.artist.isEmpty()) ||
+                                  (current->album.isEmpty() && !song.album.isEmpty()) ||
+                                  (current->albumArtist.isEmpty() && !song.albumArtist.isEmpty()) ||
+                                  (current->genre.isEmpty() && !song.genre.isEmpty()) ||
+                                  (current->year == 0 && song.year > 0) ||
+                                  (current->trackNumber == 0 && song.trackNumber > 0) ||
+                                  (current->discNumber == 0 && song.discNumber > 0) ||
+                                  (current->durationMs <= 0 && song.durationMs > 0);
+            if (needCover || needMeta) {
+                QSqlQuery update(m_db);
+                update.prepare(
+                    "UPDATE songs SET "
+                    "custom_title=CASE WHEN custom_title='' THEN :title ELSE custom_title END, "
+                    "artist=CASE WHEN artist='' THEN :artist ELSE artist END, "
+                    "album=CASE WHEN album='' THEN :album ELSE album END, "
+                    "album_artist=CASE WHEN album_artist='' THEN :album_artist ELSE album_artist END, "
+                    "genre=CASE WHEN genre='' THEN :genre ELSE genre END, "
+                    "year=CASE WHEN year=0 THEN :year ELSE year END, "
+                    "track_number=CASE WHEN track_number=0 THEN :track_num ELSE track_number END, "
+                    "disc_number=CASE WHEN disc_number=0 THEN :disc_num ELSE disc_number END, "
+                    "duration_ms=CASE WHEN duration_ms<=0 THEN :duration ELSE duration_ms END, "
+                    "cover_url=CASE WHEN :cover<>'' THEN :cover ELSE cover_url END, "
+                    "updated_at=CURRENT_TIMESTAMP WHERE id=:id");
+                update.bindValue(":title", text(song.customTitle));
+                update.bindValue(":artist", text(song.artist));
+                update.bindValue(":album", text(song.album));
+                update.bindValue(":album_artist", text(song.albumArtist));
+                update.bindValue(":genre", text(song.genre));
+                update.bindValue(":year", qMax(0, song.year));
+                update.bindValue(":track_num", qMax(0, song.trackNumber));
+                update.bindValue(":disc_num", qMax(0, song.discNumber));
+                update.bindValue(":duration", qMax<qint64>(0, song.durationMs));
+                update.bindValue(":cover", text(song.coverUrl));
+                update.bindValue(":id", existingId);
+                if (!update.exec()) {
+                    setError(update.lastError().text());
+                    return {};
+                }
+            }
+            return songById(existingId);
+        }
+        return {};
+    }
     query.finish();
     query.prepare(
         "INSERT INTO songs "
         "(hash,first_path,custom_title,artist,source_name,duration_ms,source_provider,source_track_id,album,"
-        "cover_url,import_source) VALUES (NULL,'',:title,:artist,:name,:duration,:provider,:track,:album,:cover,:origin)");
-    query.bindValue(":origin", song.providerId.section('/', 0, 0));
-    query.bindValue(":title", song.customTitle.isNull() ? QString("") : song.customTitle);
-    query.bindValue(":artist", song.artist.isNull() ? QString("") : song.artist);
-    query.bindValue(":name", song.customTitle.isNull() ? QString("") : song.customTitle);
+        "cover_url,import_source,album_artist,genre,year,track_number,disc_number) "
+        "VALUES (NULL,'',:title,:artist,:name,:duration,:provider,:track,:album,:cover,:origin,"
+        ":album_artist,:genre,:year,:track_num,:disc_num)");
+    query.bindValue(":origin", (!song.importSource.isEmpty() && song.importSource != QLatin1String("local"))
+                                   ? song.importSource
+                                   : song.providerId.section('/', 0, 0));
+    query.bindValue(":title", text(song.customTitle));
+    query.bindValue(":artist", text(song.artist));
+    query.bindValue(":name", text(song.customTitle));
     query.bindValue(":duration", qMax(qint64(0), song.durationMs));
     query.bindValue(":provider", song.providerId);
     query.bindValue(":track", song.providerTrackId);
-    query.bindValue(":album", song.album.isNull() ? QString("") : song.album);
-    query.bindValue(":cover", song.coverUrl.isNull() ? QString("") : song.coverUrl);
+    query.bindValue(":album", text(song.album));
+    query.bindValue(":cover", text(song.coverUrl));
+    query.bindValue(":album_artist", text(song.albumArtist));
+    query.bindValue(":genre", text(song.genre));
+    query.bindValue(":year", qMax(0, song.year));
+    query.bindValue(":track_num", qMax(0, song.trackNumber));
+    query.bindValue(":disc_num", qMax(0, song.discNumber));
     if (!query.exec()) {
         setError(query.lastError().text());
         return {};

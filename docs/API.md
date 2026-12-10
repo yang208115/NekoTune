@@ -749,3 +749,13 @@ QML 的 `Theme` 兼容原变量名，并提供 `isDark` 与用户设置的 `redu
 SDK 3 的 `context.pcm().capabilities()` / `subscribe()` 提供原生 PCM 观察，不新增原始音频 IPC 方法。
 主题仍通过 `extensions.call` 调用功能扩展服务，并过滤 `extension.<id>.<event>` 事件。
 宿主只提供 PCM，具体频谱服务与帧协议由频谱扩展声明。
+
+### Navidrome
+
+内置多服务器 Navidrome（Subsonic / OpenSubsonic）支持。密码存储在系统密钥库，不出现在 `settings.json`、IPC 响应、封面地址或日志中；音频流和封面均通过后端本地回环 HTTP 代理提供，`status.navidrome` 与 `navidrome.servers_changed` 同步服务器档案摘要。
+
+- 服务器管理：`navidrome.servers.list`、`navidrome.servers.save`、`navidrome.servers.remove`、`navidrome.servers.activate`、`navidrome.servers.test`、`navidrome.servers.test_upload`（支持可选 `upload` 传输配置：`ssh` / `local_dir` / `webdav`，其中 WebDAV 上传密码同样只保存在系统密钥库）
+- 浏览与搜索：`navidrome.albums`、`navidrome.album`、`navidrome.artists`、`navidrome.artist`、`navidrome.playlists`、`navidrome.playlist`、`navidrome.starred`、`navidrome.random`、`navidrome.search`
+- 双向同步：`navidrome.star`、`navidrome.playlist.create`、`navidrome.playlist.update`、`navidrome.playlist.delete`（播放过程中按单服务器 `scrobble_enabled` 自动上报 Now Playing 与 Scrobble）
+- 本地上传、扫描与歌单同步：`navidrome.scan.start`、`navidrome.scan.status`、`navidrome.sync.status`、`navidrome.sync.start`（支持可选布尔参数 `incremental`，默认 `true` 表示仅上传新增或曲目/歌词/封面变更文件）、`navidrome.sync.cancel`（任务进度通过 `navidrome.sync_changed` 事件与 `status.navidrome.sync` 同步）
+- 播放与入库：`navidrome.play`、`navidrome.enqueue`、`navidrome.add_to_playlist`、`navidrome.download`、`navidrome.download.cancel`（下载进度通过 `music.download` 事件广播，包含 `source: "navidrome"` 与 `track_id`）

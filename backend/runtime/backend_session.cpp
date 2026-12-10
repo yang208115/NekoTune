@@ -1,12 +1,15 @@
 #include "runtime/backend_session.h"
 #include "app_paths.h"
 #include "application/transaction.h"
+#include "domain/lyrics/krc_parser.h"
 #include "infrastructure/extensions/capabilities/extension_lyrics_provider.h"
 #include "infrastructure/lyrics/lrclib_provider.h"
 #include "infrastructure/lyrics/lyrics_storage.h"
+#include "infrastructure/navidrome/navidrome_lyrics_provider.h"
 #include "infrastructure/playback/ffmpeg_playback_backend.h"
 #include "ipc/serialization/audio_serialization.h"
 #include "infrastructure/playback/impulse_file.h"
+#include "ipc/api/navidrome_api.h"
 #include "storage/resource_repository.h"
 #include <QSqlQuery>
 #include <QPointer>
@@ -95,6 +98,51 @@ BackendSession::BackendSession(std::unique_ptr<IPlaybackBackend> audio)
       m_musicSources(
           m_extensionBackend.musicSources(), m_library, m_imports, m_router.commands(),
           [this](const QString &id, const QString &title) { return m_music.reserveDownload(id, title); }),
+      m_navidrome(
+          m_navidromeBackend, m_library, m_collections, m_playlists, m_imports, m_router.commands(),
+          [this](const QString &id, const QString &title) { return m_music.reserveDownload(id, title); },
+          [this](int songId, const SongMetadata &song) -> NavidromeService::LocalSongAssets {
+              ResourceRepository assets(m_database);
+              NavidromeService::LocalSongAssets out;
+              auto pickText = [](const LyricsDocument &doc) -> QPair<QString, QString> {
+                  if (!doc.krcLyrics.trimmed().isEmpty()) {
+                      const QString elrc = KrcParser::toEnhancedLrc(doc.krcLyrics);
+                      if (!elrc.trimmed().isEmpty())
+                          return {elrc, QStringLiteral("elrc")};
+                  }
+                  if (!doc.syncedLyrics.trimmed().isEmpty())
+                      return {doc.syncedLyrics, QStringLiteral("lrc")};
+                  if (!doc.krcLyrics.trimmed().isEmpty()) {
+                      const QString lrc = KrcParser::toLrc(doc.krcLyrics);
+                      if (!lrc.trimmed().isEmpty())
+                          return {lrc, QStringLiteral("lrc")};
+                  }
+                  return {doc.plainLyrics, QStringLiteral("lrc")};
+              };
+              if (const auto local = assets.lyrics(songId, "local")) {
+                  const auto picked = pickText(*local);
+                  out.lrcContent = picked.first;
+                  out.lyricsSuffix = picked.second;
+              }
+              if (out.lyricsSuffix != QLatin1String("elrc")) {
+                  if (const auto selected = assets.lyrics(songId, "selected")) {
+                      const auto picked = pickText(*selected);
+                      if (!picked.first.trimmed().isEmpty() &&
+                          (out.lrcContent.trimmed().isEmpty() || picked.second == QLatin1String("elrc"))) {
+                          out.lrcContent = picked.first;
+                          out.lyricsSuffix = picked.second;
+                      }
+                  }
+              }
+              if (out.lrcContent.trimmed().isEmpty() && !song.lyrics.trimmed().isEmpty()) {
+                  out.lrcContent = song.lyrics;
+                  out.lyricsSuffix = QStringLiteral("lrc");
+              }
+              out.coverPath = assets.coverPath(songId);
+              return out;
+          }),
+      m_navidromeScrobbler(m_player, *m_audio, m_navidrome),
+      m_sourceResolver(&m_navidrome, &m_musicSources),
       m_maintenance(m_database, m_music, m_imports, m_songs, m_playlistRepository, m_library, m_player,
                     m_router) {
     m_extensionBackend.setPcmService(&m_pcm);
@@ -269,7 +317,73 @@ BackendSession::BackendSession(std::unique_ptr<IPlaybackBackend> audio)
     });
     m_api.extensions = &m_extensions;
     m_api.music = &m_musicSources;
-    m_player.setSourceResolver(&m_musicSources);
+    m_api.navidrome = &m_navidrome;
+    m_player.setSourceResolver(&m_sourceResolver);
+    auto syncNavidromeLyrics = [this] {
+        const bool configured = m_navidrome.configured();
+        if (configured && !m_navidromeLyricsRegistered) {
+            auto *navidromeLyrics = new NavidromeLyricsProvider(
+                [backend = QPointer<NavidromeBackend>(&m_navidromeBackend)](
+                    const QString &serverId, const QString &songId, const QString &title, const QString &artist,
+                    std::function<void(Result<NavidromeLyrics>)> done) {
+                    if (!backend) {
+                        done(failure(QStringLiteral("Navidrome backend unavailable")));
+                        return;
+                    }
+                    QMetaObject::invokeMethod(
+                        backend,
+                        [backend, serverId, songId, title, artist, done = std::move(done)]() mutable {
+                            if (!backend) {
+                                done(failure(QStringLiteral("Navidrome backend unavailable")));
+                                return;
+                            }
+                            backend->fetchLyrics(serverId, songId, title, artist, std::move(done));
+                        },
+                        Qt::QueuedConnection);
+                },
+                [backend = QPointer<NavidromeBackend>(&m_navidromeBackend)](
+                    const QString &query, std::function<void(Result<QVector<NavidromeSong>>)> done) {
+                    if (!backend) {
+                        done(failure(QStringLiteral("Navidrome backend unavailable")));
+                        return;
+                    }
+                    QMetaObject::invokeMethod(
+                        backend,
+                        [backend, query, done = std::move(done)]() mutable {
+                            if (!backend) {
+                                done(failure(QStringLiteral("Navidrome backend unavailable")));
+                                return;
+                            }
+                            backend->search(QString(), query, 5, 0, 0,
+                                            [done = std::move(done)](Result<NavidromeSearchResult> res) {
+                                                done(res ? Result<QVector<NavidromeSong>>(res.value().songs)
+                                                         : Result<QVector<NavidromeSong>>(res.error()));
+                                            });
+                        },
+                        Qt::QueuedConnection);
+                });
+            m_lyrics.addProvider(navidromeLyrics);
+            m_navidromeLyricsRegistered = true;
+        } else if (!configured && m_navidromeLyricsRegistered) {
+            m_lyrics.removeProvider(QStringLiteral("navidrome"));
+            m_navidromeLyricsRegistered = false;
+        }
+    };
+    syncNavidromeLyrics();
+    connect(&m_navidrome, &NavidromeService::serversChanged, this, [this, syncNavidromeLyrics] {
+        syncNavidromeLyrics();
+        auto payload = navidromeServersPayload(m_navidrome);
+        payload.insert("event", "navidrome.servers_changed");
+        m_server.broadcastEvent(payload);
+    });
+    connect(&m_navidrome, &NavidromeService::syncChanged, this, [this](const NavidromeSyncStatus &status) {
+        auto payload = navidromeSyncStatusJson(status);
+        payload.insert("event", "navidrome.sync_changed");
+        m_server.broadcastEvent(payload);
+    });
+    connect(&m_navidrome, &NavidromeService::downloadTaskChanged, this, [this](const QVariantMap &event) {
+        m_server.broadcastEvent(QJsonObject::fromVariantMap(event));
+    });
     connect(&m_lyrics, &LyricsController::sourcesChanged, this,
             [this] { m_server.broadcastEvent({{"event", "lyrics.sources_changed"}}); });
     connect(&m_extensionBackend.lyricsSources(), &ILyricsSourceCatalog::sourcesChanged, this, [this] {
@@ -322,6 +436,7 @@ BackendSession::BackendSession(std::unique_ptr<IPlaybackBackend> audio)
     registerExtensionsApi(m_router, m_api);
     registerAppearanceApi(m_router, m_api);
     registerMusicApi(m_router, m_api);
+    registerNavidromeApi(m_router, m_api);
     auto libraryChanged = [this] {
         m_resourceIds.clear();
         m_server.broadcastEvent({{"event", "library.changed"}});
@@ -467,9 +582,10 @@ void BackendSession::shutdown() {
     m_maintenance.shutdown();
     m_loudness.cancel();
     m_audioSettings.shutdown();
-    // Finish decoder I/O before revoking the extension proxy's leased URLs.
+    // Finish decoder I/O before revoking the extension and Navidrome proxy's leased URLs.
     m_player.shutdown();
     m_extensionBackend.shutdown();
+    m_navidromeBackend.shutdown();
     m_scanner.shutdown();
     m_sidecars.shutdown();
     // Reject new work, then cancel queued commands before import shutdown completes active callbacks.

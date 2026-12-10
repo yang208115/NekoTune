@@ -21,6 +21,20 @@ bool number(const QString &value, qint64 &output) {
         output = parsed;
     return ok;
 }
+
+QString formatBracketTimestamp(qint64 ms, QChar open, QChar close, bool millisThreeDigits) {
+    const qint64 clamped = qMax<qint64>(0, ms);
+    const qint64 mins = clamped / 60000;
+    const qint64 secs = (clamped % 60000) / 1000;
+    const qint64 frac = millisThreeDigits ? (clamped % 1000) : ((clamped % 1000) / 10);
+    const int width = millisThreeDigits ? 3 : 2;
+    return QStringLiteral("%1%2:%3.%4%5")
+        .arg(open)
+        .arg(mins, 2, 10, QLatin1Char('0'))
+        .arg(secs, 2, 10, QLatin1Char('0'))
+        .arg(frac, width, 10, QLatin1Char('0'))
+        .arg(close);
+}
 } // namespace
 
 std::optional<QString> KrcParser::decode(const QByteArray &binary) {
@@ -152,6 +166,47 @@ QVector<KrcLine> KrcParser::parse(const QString &text) {
     std::stable_sort(result.begin(), result.end(),
                      [](const KrcLine &a, const KrcLine &b) { return a.timestampMs < b.timestampMs; });
     return result;
+}
+
+QString KrcParser::toEnhancedLrc(const QString &krcText) {
+    const auto parsed = parse(krcText);
+    if (parsed.isEmpty())
+        return {};
+    const bool hasWords = std::any_of(parsed.cbegin(), parsed.cend(),
+                                      [](const KrcLine &line) { return !line.words.isEmpty(); });
+    if (!hasWords)
+        return {};
+
+    QStringList lines;
+    lines.reserve(parsed.size());
+    for (const auto &line : parsed) {
+        QString row = formatBracketTimestamp(line.timestampMs, QLatin1Char('['), QLatin1Char(']'), true);
+        if (!line.words.isEmpty()) {
+            for (const auto &word : line.words) {
+                row += formatBracketTimestamp(word.timestampMs, QLatin1Char('<'), QLatin1Char('>'), true);
+                row += word.text;
+            }
+            const auto &last = line.words.constLast();
+            if (last.durationMs > 0)
+                row += formatBracketTimestamp(last.timestampMs + last.durationMs, QLatin1Char('<'), QLatin1Char('>'), true);
+        } else {
+            row += line.text;
+        }
+        lines.append(std::move(row));
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
+QString KrcParser::toLrc(const QString &krcText) {
+    const auto parsed = parse(krcText);
+    if (parsed.isEmpty())
+        return {};
+    QStringList lines;
+    lines.reserve(parsed.size());
+    for (const auto &line : parsed) {
+        lines.append(formatBracketTimestamp(line.timestampMs, QLatin1Char('['), QLatin1Char(']'), false) + line.text);
+    }
+    return lines.join(QLatin1Char('\n'));
 }
 
 } // namespace nekotune

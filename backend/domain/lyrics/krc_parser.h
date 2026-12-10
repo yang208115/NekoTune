@@ -50,6 +50,11 @@ class KrcParser {
     /// Malformed rows are skipped; a valid line can survive without word-level markers.
     /// Word text preserves whitespace for layout and plain-text reconstruction.
     static QVector<KrcLine> parse(const QString &text);
+    /// Format KRC lines with word-level timestamps into Enhanced LRC (.elrc).
+    /// Returns an empty string if no word-level markers are present.
+    static QString toEnhancedLrc(const QString &krcText);
+    /// Format parsed KRC lines into standard line-level LRC.
+    static QString toLrc(const QString &krcText);
 };
 
 } // namespace nekotune

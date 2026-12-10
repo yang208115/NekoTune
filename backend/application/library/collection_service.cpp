@@ -80,7 +80,66 @@ Result<void> CollectionService::addRemoteToPlaylist(int id, const SongMetadata &
     if (!tx)
         return failure(m_transaction.errorString(), ErrorCode::Storage);
     auto song = m_songs.getOrCreateRemote(metadata);
-    if (!song || !m_playlists.addPlaylistSong(id, {QStringLiteral(""), song->id}) || !tx.commit())
+    if (!song || !m_playlists.addPlaylistSong(id, {m_library.availablePath(song->id), song->id}) || !tx.commit())
+        return failure(m_transaction.errorString(), ErrorCode::Storage);
+    emit playlistsChanged();
+    return {};
+}
+Result<void> CollectionService::playRemoteSongs(const QVector<SongMetadata> &songs, int startIndex) {
+    if (songs.isEmpty() || startIndex < 0 || startIndex >= songs.size())
+        return failure("Invalid remote songs or start index");
+    Transaction tx(m_transaction);
+    if (!tx)
+        return failure(m_transaction.errorString(), ErrorCode::Storage);
+    PlayerQueue next;
+    for (const auto &metadata : songs) {
+        auto song = m_songs.getOrCreateRemote(metadata);
+        if (!song)
+            return failure(m_songs.errorString(), ErrorCode::Storage);
+        next.add(m_library.availablePath(song->id), *song);
+    }
+    next.setCurrentIndex(startIndex);
+    next.markCurrent();
+    if (!m_queueRepo.saveQueue({next.records(), next.currentIndex()}) || !tx.commit())
+        return failure(m_transaction.errorString(), ErrorCode::Storage);
+    m_player.applyCommittedQueue(next, true, true, true);
+    return {};
+}
+Result<void> CollectionService::enqueueRemoteSongs(const QVector<SongMetadata> &songs, bool playNext) {
+    if (songs.isEmpty())
+        return failure("No remote songs specified");
+    Transaction tx(m_transaction);
+    if (!tx)
+        return failure(m_transaction.errorString(), ErrorCode::Storage);
+    auto next = m_queue.queue();
+    int insertion = playNext ? next.currentIndex() + 1 : next.size();
+    for (const auto &metadata : songs) {
+        auto song = m_songs.getOrCreateRemote(metadata);
+        if (!song)
+            return failure(m_songs.errorString(), ErrorCode::Storage);
+        next.insert(insertion, m_library.availablePath(song->id), *song);
+        next[insertion].playNext = playNext;
+        ++insertion;
+    }
+    if (!m_queueRepo.saveQueue({next.records(), next.currentIndex()}) || !tx.commit())
+        return failure(m_transaction.errorString(), ErrorCode::Storage);
+    m_queue.adoptCommitted(next);
+    return {};
+}
+Result<void> CollectionService::addRemoteSongsToPlaylist(int id, const QVector<SongMetadata> &songs) {
+    if (songs.isEmpty())
+        return failure("No remote songs specified");
+    if (!m_playlists.playlistById(id))
+        return failure("Playlist does not exist");
+    Transaction tx(m_transaction);
+    if (!tx)
+        return failure(m_transaction.errorString(), ErrorCode::Storage);
+    for (const auto &metadata : songs) {
+        auto song = m_songs.getOrCreateRemote(metadata);
+        if (!song || !m_playlists.addPlaylistSong(id, {m_library.availablePath(song->id), song->id}))
+            return failure(m_transaction.errorString(), ErrorCode::Storage);
+    }
+    if (!tx.commit())
         return failure(m_transaction.errorString(), ErrorCode::Storage);
     emit playlistsChanged();
     return {};

@@ -31,6 +31,9 @@ class CollectionService final : public QObject {
     Result<void> enqueueSongs(const QVector<int> &songIds, int position = -1, bool next = false);
     Result<int> enqueueRemote(const SongMetadata &song, bool play);
     Result<void> addRemoteToPlaylist(int id, const SongMetadata &song);
+    Result<void> playRemoteSongs(const QVector<SongMetadata> &songs, int startIndex = 0);
+    Result<void> enqueueRemoteSongs(const QVector<SongMetadata> &songs, bool playNext = false);
+    Result<void> addRemoteSongsToPlaylist(int id, const QVector<SongMetadata> &songs);
     /// Register inspected audio and add membership under one transaction.
     /// @param id Existing destination playlist; a missing playlist rejects the import.
     /// @param file Value snapshot from the file inspector.
