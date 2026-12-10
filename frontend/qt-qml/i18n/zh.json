@@ -929,5 +929,8 @@
   "audio_dsp_enable_module": "启用此模块",
   "audio_dsp_fixed_safety_title": "固定输出安全段",
   "audio_dsp_fixed_safety_desc": "自动余量预留、前瞻限幅削波保护与最终遥测阶段不可移动，避免破坏动态安全与过载防护。",
-  "audio_engine_unavailable": "当前无法获取音频引擎配置。"
+  "audio_engine_unavailable": "当前无法获取音频引擎配置。",
+  "qml_hot_reload_failed": "QML 热重载失败（已保留当前界面）",
+  "qml_hot_reload_retry": "重试",
+  "qml_hot_reload_dismiss": "关闭"
 }

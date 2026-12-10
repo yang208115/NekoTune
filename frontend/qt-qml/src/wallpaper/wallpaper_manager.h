@@ -6,6 +6,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QTimer>
+#include <QUrl>
 #include <QVariantMap>
 #include <QWindow>
 #include <map>
@@ -97,7 +98,10 @@ class WallpaperManager final : public QObject {
   public:
     explicit WallpaperManager(QObject *parent = nullptr, std::unique_ptr<WallpaperPlatform> platform = {});
     ~WallpaperManager() override;
+    void setQmlBaseUrl(const QUrl &baseUrl);
     void initialize(QQmlEngine *engine, IpcClient *client);
+    void detachEngine();
+    void reattachEngine(QQmlEngine *engine);
     bool requestedEnabled() const { return m_requested; }
     bool supported() const { return m_reason.isEmpty(); }
     QString unavailableReason() const { return m_reason; }
@@ -139,6 +143,7 @@ class WallpaperManager final : public QObject {
         int attempts = 0;
     };
     QPointer<QQmlEngine> m_engine;
+    QUrl m_qmlBaseUrl{QStringLiteral("qrc:/qml/")};
     std::unique_ptr<WallpaperPlatform> m_platform;
     std::shared_ptr<WallpaperBlurCache> m_blurCache;
     WallpaperBlurController *m_blurController = nullptr;
@@ -147,7 +152,7 @@ class WallpaperManager final : public QObject {
     QTimer m_health;
     QElapsedTimer m_clock;
     QString m_reason, m_error;
-    bool m_requested = false, m_stopping = false, m_dataReady = false;
+    bool m_requested = false, m_stopping = false, m_dataReady = false, m_clientConnected = false;
     void addScreen(QScreen *screen);
     bool selected(QScreen *screen) const;
     static QString screenId(QScreen *screen);

@@ -1,4 +1,5 @@
 #include "controllers/app_controllers.h"
+#include "dev/qml_hot_reloader.h"
 #include "i18n.h"
 #include "app_paths.h"
 #include "ipc_client.h"
@@ -83,12 +84,29 @@ int main(int argc, char *argv[]) {
     QCommandLineParser commandLine;
     commandLine.setApplicationDescription(QStringLiteral("NekoTune Qt/QML client"));
     commandLine.addHelpOption();
+    const QCommandLineOption qmlDevOption(
+        QStringLiteral("qml-dev"),
+        QStringLiteral("Load QML and translations from disk and hot-reload on file changes."));
+    const QCommandLineOption qmlDevDirOption(
+        QStringLiteral("qml-dev-dir"),
+        QStringLiteral("Path to frontend/qt-qml directory for QML hot-reload development."),
+        QStringLiteral("path"));
     commandLine.addOption(
         QCommandLineOption(QStringLiteral("safe-mode"), QStringLiteral("Start with extensions disabled.")));
     commandLine.addOption(
         QCommandLineOption({QStringLiteral("lyrics-debug"), QStringLiteral("debug-lyrics")},
                            QStringLiteral("Enable the lyrics diagnostics page in the sidebar.")));
+    commandLine.addOption(qmlDevOption);
+    commandLine.addOption(qmlDevDirOption);
     commandLine.process(app);
+
+    QString qmlDevError;
+    const QString qmlDevDir = QmlHotReloader::resolveDevDirectory(
+        commandLine.isSet(qmlDevOption), commandLine.value(qmlDevDirOption), &qmlDevError);
+    if (!qmlDevError.isEmpty()) {
+        qCritical().noquote() << qmlDevError;
+        return 1;
+    }
 
 #ifdef NEKOTUNE_EMBED_BACKEND
     nekotune::BackendRuntime runtime;
@@ -101,6 +119,10 @@ int main(int argc, char *argv[]) {
 
     IpcClient ipcClient;
     I18n i18n;
+    if (!qmlDevDir.isEmpty()) {
+        i18n.setCatalogDirectory(QDir(qmlDevDir).filePath(QStringLiteral("i18n")));
+        qInfo() << "[QML Hot Reload] Watching" << qmlDevDir << "(Ctrl+Shift+R for manual reload)";
+    }
     AppControllers controllers(ipcClient);
     SystemMediaBridge mediaBridge(ipcClient, *controllers.playback, controllers.lyrics);
     SystemTrayController desktopIntegration(mediaBridge, i18n);
@@ -113,51 +135,57 @@ int main(int argc, char *argv[]) {
     MprisService mpris(mediaBridge);
 #endif
 
-    QQmlApplicationEngine engine;
+    QmlHotReloader qmlHost;
     // Destroy auxiliary QML windows before the engine they were created in.
     PlaybackWindowController playbackWindows;
     WallpaperManager wallpaper;
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &qmlHost, &QmlHotReloader::stopWatching);
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &wallpaper, &WallpaperManager::shutdown);
 #ifdef NEKOTUNE_EMBED_BACKEND
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &runtime, &nekotune::BackendRuntime::stop);
 #endif
     desktopIntegration.setPlaybackWindows(&playbackWindows);
-    engine.setNetworkAccessManagerFactory(new CoverNetworkManagerFactory);
-    engine.rootContext()->setContextProperty(QStringLiteral("ipcClient"), &ipcClient);
-    engine.rootContext()->setContextProperty(QStringLiteral("i18n"), &i18n);
-    engine.rootContext()->setContextProperty(QStringLiteral("controllers"), &controllers);
-    engine.rootContext()->setContextProperty(QStringLiteral("desktopIntegration"), &desktopIntegration);
-    engine.rootContext()->setContextProperty(QStringLiteral("playbackWindows"), &playbackWindows);
-    engine.rootContext()->setContextProperty(QStringLiteral("wallpaperManager"), &wallpaper);
-    engine.rootContext()->setContextProperty(QStringLiteral("lyricsDebugEnabled"),
-                                             commandLine.isSet(QStringLiteral("lyrics-debug")) ||
-                                                 commandLine.isSet(QStringLiteral("debug-lyrics")));
-    engine.load(QUrl(QStringLiteral("qrc:/qml/Main.qml")));
-    QQmlApplicationEngine recoveryEngine;
-    recoveryEngine.rootContext()->setContextProperty(QStringLiteral("controllers"), &controllers);
-    recoveryEngine.rootContext()->setContextProperty(QStringLiteral("i18n"), &i18n);
-    recoveryEngine.rootContext()->setContextProperty(QStringLiteral("ignoreExtensionTheme"), true);
-    recoveryEngine.load(QUrl(QStringLiteral("qrc:/qml/ExtensionsWindow.qml")));
+    const bool lyricsDebugEnabled = commandLine.isSet(QStringLiteral("lyrics-debug")) ||
+                                    commandLine.isSet(QStringLiteral("debug-lyrics"));
+    qmlHost.setDevDirectory(qmlDevDir);
+    qmlHost.setI18n(&i18n);
+    qmlHost.setDesktopIntegration(&desktopIntegration);
+    qmlHost.setPlaybackWindows(&playbackWindows);
+    qmlHost.setWallpaperManager(&wallpaper);
+    playbackWindows.setQmlBaseUrl(qmlHost.qmlBaseUrl());
+    wallpaper.setQmlBaseUrl(qmlHost.qmlBaseUrl());
+    qmlHost.setMainEngineConfigurer([&](QQmlApplicationEngine &engine) {
+        engine.setNetworkAccessManagerFactory(new CoverNetworkManagerFactory);
+        engine.rootContext()->setContextProperty(QStringLiteral("ipcClient"), &ipcClient);
+        engine.rootContext()->setContextProperty(QStringLiteral("i18n"), &i18n);
+        engine.rootContext()->setContextProperty(QStringLiteral("controllers"), &controllers);
+        engine.rootContext()->setContextProperty(QStringLiteral("desktopIntegration"), &desktopIntegration);
+        engine.rootContext()->setContextProperty(QStringLiteral("playbackWindows"), &playbackWindows);
+        engine.rootContext()->setContextProperty(QStringLiteral("wallpaperManager"), &wallpaper);
+        engine.rootContext()->setContextProperty(QStringLiteral("lyricsDebugEnabled"), lyricsDebugEnabled);
+    });
+    qmlHost.setRecoveryEngineConfigurer([&](QQmlApplicationEngine &recoveryEngine) {
+        recoveryEngine.rootContext()->setContextProperty(QStringLiteral("controllers"), &controllers);
+        recoveryEngine.rootContext()->setContextProperty(QStringLiteral("i18n"), &i18n);
+        recoveryEngine.rootContext()->setContextProperty(QStringLiteral("ignoreExtensionTheme"), true);
+    });
+    if (!qmlHost.start())
+        return 1;
+
     QObject::connect(controllers.extensions, &ExtensionsController::managerRequested, &app,
-                     [&recoveryEngine] {
-                         if (recoveryEngine.rootObjects().isEmpty())
-                             return;
-                         if (auto *window = qobject_cast<QWindow *>(recoveryEngine.rootObjects().first())) {
+                     [&qmlHost] {
+                         if (auto *window = qmlHost.recoveryWindow()) {
                              window->show();
                              window->raise();
                              window->requestActivate();
                          }
                      });
 
-    if (engine.rootObjects().isEmpty()) {
-        return 1;
-    }
-
-    const auto window = qobject_cast<QWindow *>(engine.rootObjects().first());
+    auto *window = qmlHost.mainWindow();
     if (!window) return 1;
-    playbackWindows.initialize(&engine, window);
+    playbackWindows.initialize(qmlHost.mainEngine(), window);
     desktopIntegration.attachWindow(window);
-    wallpaper.initialize(&engine, &ipcClient);
+    wallpaper.initialize(qmlHost.mainEngine(), &ipcClient);
 
     return app.exec();
 }

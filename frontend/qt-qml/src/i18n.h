@@ -19,13 +19,17 @@ public:
     Q_INVOKABLE QString text(const QString &key, const QString &locale = {}) const;
     Q_INVOKABLE QString countText(const QString &key, int count, const QString &locale = {}) const;
 
+    void setCatalogDirectory(const QString &directory);
+    Q_INVOKABLE bool reloadCatalogs();
+
 signals:
     void languageChanged();
 
 private:
     static QString normalizeLanguage(const QString &language);
-    static QHash<QString, QString> loadCatalog(const QString &resourcePath);
+    static QHash<QString, QString> loadCatalog(const QString &resourcePath, bool *ok = nullptr);
 
     QString m_language;
+    QString m_catalogDirectory;
     QHash<QString, QHash<QString, QString>> m_translations;
 };

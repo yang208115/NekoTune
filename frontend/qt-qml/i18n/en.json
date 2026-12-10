@@ -929,5 +929,8 @@
   "audio_dsp_enable_module": "Enable module",
   "audio_dsp_fixed_safety_title": "Fixed Output Safety Stage",
   "audio_dsp_fixed_safety_desc": "Automatic headroom, lookahead peak limiting, and output telemetry stay fixed at the end of the chain to protect against clipping.",
-  "audio_engine_unavailable": "Audio engine settings are currently unavailable."
+  "audio_engine_unavailable": "Audio engine settings are currently unavailable.",
+  "qml_hot_reload_failed": "QML hot reload failed (keeping current UI)",
+  "qml_hot_reload_retry": "Retry",
+  "qml_hot_reload_dismiss": "Dismiss"
 }

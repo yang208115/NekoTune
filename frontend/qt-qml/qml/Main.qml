@@ -24,6 +24,9 @@ ApplicationWindow {
     visible: false
     property bool appearanceStartupPending: true
     Component.onCompleted: {
+        const hotReloading = root.hotReloader && root.hotReloader.reloading
+        if (hotReloading)
+            return
         if (root.themeController)
             root.themeController.presentWindow(root)
         else {
@@ -48,6 +51,7 @@ ApplicationWindow {
     property var desktop: typeof desktopIntegration !== "undefined" ? desktopIntegration : null
     property var windowModes: typeof playbackWindows !== "undefined" ? playbackWindows : null
     property var wallpaper: typeof wallpaperManager !== "undefined" ? wallpaperManager : null
+    readonly property var hotReloader: typeof qmlHotReloader !== "undefined" ? qmlHotReloader : null
     Connections {
         target: root.windowModes
         function onErrorOccurred(key) {
@@ -213,6 +217,11 @@ ApplicationWindow {
     }
     onCurrentPlaylistChanged: if (!currentPlaylist && viewMode === "queue") viewMode = "library"
     Shortcut { sequence: "Ctrl+Shift+E"; onActivated: if (root.extensions) root.extensions.openManager() }
+    Shortcut {
+        sequence: "Ctrl+Shift+R"
+        enabled: root.hotReloader !== null && root.hotReloader.enabled
+        onActivated: root.hotReloader.reloadNow()
+    }
     Repeater {
         model: root.extensions ? root.extensions.commands : []
         delegate: Item {
@@ -257,6 +266,70 @@ ApplicationWindow {
             onEditRequested: song => metadataEditor.openForSong(song)
             onNewTagRequested: tagEditor.openNew()
             onEditTagRequested: tag => tagEditor.openForTag(tag)
+        }
+    }
+    Rectangle {
+        id: devErrorBanner
+        z: 1000
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.margins: Theme.spaceLg
+        visible: root.hotReloader !== null && root.hotReloader.enabled && root.hotReloader.lastError !== ""
+        height: visible ? Math.min(220, devErrorContent.implicitHeight + Theme.spaceLg * 2) : 0
+        radius: Theme.radiusMd
+        color: Theme.statusErrorBg
+        border.width: 1
+        border.color: Theme.statusError
+        Column {
+            id: devErrorContent
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: Theme.spaceLg
+            spacing: Theme.spaceSm
+            Item {
+                width: parent.width
+                height: Math.max(devErrorTitle.implicitHeight, devErrorButtons.implicitHeight)
+                Text {
+                    id: devErrorTitle
+                    anchors.left: parent.left
+                    anchors.right: devErrorButtons.left
+                    anchors.rightMargin: Theme.spaceMd
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.translator.text("qml_hot_reload_failed", root.translator.language)
+                    color: Theme.statusError
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontBody
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
+                Row {
+                    id: devErrorButtons
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Theme.spaceSm
+                    TextButton {
+                        text: root.translator.text("qml_hot_reload_retry", root.translator.language)
+                        onClicked: if (root.hotReloader) root.hotReloader.reloadNow()
+                    }
+                    TextButton {
+                        text: root.translator.text("qml_hot_reload_dismiss", root.translator.language)
+                        subtle: true
+                        onClicked: if (root.hotReloader) root.hotReloader.clearError()
+                    }
+                }
+            }
+            Text {
+                width: parent.width
+                text: root.hotReloader ? root.hotReloader.lastError : ""
+                color: Theme.textPrimary
+                font.family: Theme.fontFamilyMonospace
+                font.pixelSize: Theme.fontBodySecondary
+                wrapMode: Text.WrapAnywhere
+                maximumLineCount: 6
+                elide: Text.ElideRight
+            }
         }
     }
 }

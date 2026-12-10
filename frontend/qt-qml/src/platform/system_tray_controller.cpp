@@ -74,11 +74,11 @@ void SystemTrayController::attachWindow(QWindow *window) {
     m_window = window;
     if (window->windowState() != Qt::WindowMinimized) m_restoreState = window->windowState();
     window->installEventFilter(this);
-    connect(window, &QWindow::windowStateChanged, this, [this](Qt::WindowState state) {
+    m_windowStateConn = connect(window, &QWindow::windowStateChanged, this, [this](Qt::WindowState state) {
         if (state != Qt::WindowMinimized) m_restoreState = state;
         updateMenu();
     });
-    connect(window, &QWindow::visibleChanged, this, &SystemTrayController::updateMenu);
+    m_windowVisibleConn = connect(window, &QWindow::visibleChanged, this, &SystemTrayController::updateMenu);
     m_menu = std::make_unique<QMenu>();
     auto action = [this](const char *name) {
         auto *item = m_menu->addAction(QString());
@@ -125,6 +125,29 @@ void SystemTrayController::attachWindow(QWindow *window) {
     m_icon->show();
     m_poll.start();
     refreshAvailability();
+}
+
+void SystemTrayController::reattachWindow(QWindow *window) {
+    if (!window || m_stopping) return;
+    if (!m_icon) {
+        attachWindow(window);
+        return;
+    }
+    if (m_window) {
+        disconnect(m_windowStateConn);
+        disconnect(m_windowVisibleConn);
+        m_window->removeEventFilter(this);
+    }
+    m_window = window;
+    if (window->windowState() != Qt::WindowMinimized) m_restoreState = window->windowState();
+    window->installEventFilter(this);
+    m_windowStateConn = connect(window, &QWindow::windowStateChanged, this, [this](Qt::WindowState state) {
+        if (state != Qt::WindowMinimized) m_restoreState = state;
+        updateMenu();
+    });
+    m_windowVisibleConn = connect(window, &QWindow::visibleChanged, this, &SystemTrayController::updateMenu);
+    window->setIcon(m_icon->icon());
+    updateMenu();
 }
 
 void SystemTrayController::setCloseToTray(bool value) {

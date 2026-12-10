@@ -36,6 +36,17 @@ PlaybackWindowController::~PlaybackWindowController() {
     delete m_lyrics.data();
 }
 
+void PlaybackWindowController::setQmlBaseUrl(const QUrl &baseUrl) {
+    if (!baseUrl.isValid() || baseUrl.isEmpty()) {
+        m_qmlBaseUrl = QUrl(QStringLiteral("qrc:/qml/"));
+        return;
+    }
+    QString text = baseUrl.toString();
+    if (!text.endsWith('/'))
+        text.append('/');
+    m_qmlBaseUrl = QUrl(text);
+}
+
 void PlaybackWindowController::initialize(QQmlEngine *engine, QWindow *mainWindow) {
     if (m_main || m_stopping) return;
     m_engine = engine;
@@ -43,9 +54,46 @@ void PlaybackWindowController::initialize(QQmlEngine *engine, QWindow *mainWindo
     if (!m_main) return;
     m_mainState = mainWindow->windowState() == Qt::WindowMinimized
                       ? Qt::WindowNoState : mainWindow->windowState();
-    connect(mainWindow, &QWindow::windowStateChanged, this, [this](Qt::WindowState state) {
+    m_mainStateConn = connect(mainWindow, &QWindow::windowStateChanged, this, [this](Qt::WindowState state) {
         if (state != Qt::WindowMinimized) m_mainState = state;
     });
+}
+
+PlaybackWindowController::ReloadState PlaybackWindowController::detachForReload() {
+    const ReloadState state{m_miniMode, desktopLyricsVisible(), m_locked};
+    m_saveTimer.stop();
+    endPointer();
+    if (m_mini || m_lyrics)
+        savePreferences();
+    for (auto *window : {m_mini.data(), m_lyrics.data()}) {
+        if (window) {
+            window->removeEventFilter(this);
+            window->hide();
+            delete window;
+        }
+    }
+    m_mini.clear();
+    m_lyrics.clear();
+    disconnect(m_mainStateConn);
+    m_miniMode = false;
+    m_locked = false;
+    m_main.clear();
+    m_engine.clear();
+    emit changed();
+    return state;
+}
+
+void PlaybackWindowController::reattachEngine(QQmlEngine *engine, QWindow *mainWindow, const ReloadState &state) {
+    if (m_stopping) return;
+    initialize(engine, mainWindow);
+    if (!m_main || !m_engine) return;
+    if (state.desktopLyricsVisible) {
+        setDesktopLyricsVisible(true);
+        if (state.desktopLyricsLocked && canLockDesktopLyrics())
+            setDesktopLyricsLocked(true);
+    }
+    if (state.miniMode && !m_main->property("appearanceStartupPending").toBool())
+        setMiniMode(true);
 }
 
 bool PlaybackWindowController::desktopLyricsSupported() const {
@@ -72,8 +120,10 @@ QWindow *PlaybackWindowController::createWindow(bool mini) {
         emit errorOccurred("playback_window_failed");
         return nullptr;
     }
-    QQmlComponent component(m_engine, QUrl(mini ? "qrc:/qml/windows/MiniPlayerWindow.qml"
-                                              : "qrc:/qml/windows/DesktopLyricsWindow.qml"));
+    QQmlComponent component(
+        m_engine,
+        m_qmlBaseUrl.resolved(QUrl(mini ? QStringLiteral("windows/MiniPlayerWindow.qml")
+                                        : QStringLiteral("windows/DesktopLyricsWindow.qml"))));
     auto *context = m_engine->rootContext();
     auto *object = component.createWithInitialProperties({
         {"manager", QVariant::fromValue(this)}, {"app", context->contextProperty("controllers")},

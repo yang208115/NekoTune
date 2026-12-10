@@ -27,6 +27,7 @@ class SystemTrayController final : public QObject {
     bool closeToTray() const { return m_closeToTray; }
     void setCloseToTray(bool value);
     void attachWindow(QWindow *window);
+    void reattachWindow(QWindow *window);
     void setPlaybackWindows(PlaybackWindowController *windows);
     void showWindow();
     void toggleWindow();
@@ -45,6 +46,8 @@ class SystemTrayController final : public QObject {
     I18n &m_translator;
     AvailabilityProbe m_availability;
     QPointer<QWindow> m_window;
+    QMetaObject::Connection m_windowStateConn;
+    QMetaObject::Connection m_windowVisibleConn;
     QPointer<PlaybackWindowController> m_playbackWindows;
     QTimer m_poll;
     std::unique_ptr<QMenu> m_menu;

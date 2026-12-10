@@ -136,6 +136,17 @@ WallpaperManager::WallpaperManager(QObject *parent, std::unique_ptr<WallpaperPla
 
 WallpaperManager::~WallpaperManager() { shutdown(); }
 
+void WallpaperManager::setQmlBaseUrl(const QUrl &baseUrl) {
+    if (!baseUrl.isValid() || baseUrl.isEmpty()) {
+        m_qmlBaseUrl = QUrl(QStringLiteral("qrc:/qml/"));
+        return;
+    }
+    QString text = baseUrl.toString();
+    if (!text.endsWith('/'))
+        text.append('/');
+    m_qmlBaseUrl = QUrl(text);
+}
+
 void WallpaperManager::initialize(QQmlEngine *engine, IpcClient *client) {
     if (m_engine || m_stopping || !engine || !client)
         return;
@@ -143,22 +154,48 @@ void WallpaperManager::initialize(QQmlEngine *engine, IpcClient *client) {
     engine->addImageProvider(QStringLiteral("wallpaper-blur"), new WallpaperBlurProvider(m_blurCache));
     // The socket may connect before the complete snapshot. Do not animate stale
     // controller data until server.connected has been delivered to controllers.
-    connect(client, &IpcClient::connectedChanged, this, [this, client] {
-        if (!client->connected() && m_dataReady) {
-            m_dataReady = false;
-            emit dataReadyChanged();
-        }
-    });
-    connect(client, &IpcClient::eventReceived, this, [this](const QJsonObject &event) {
-        if (event.value("event") == "server.connected" && !m_stopping) {
-            m_dataReady = true;
-            emit dataReadyChanged();
-        }
-    });
+    if (!m_clientConnected) {
+        m_clientConnected = true;
+        connect(client, &IpcClient::connectedChanged, this, [this, client] {
+            if (!client->connected() && m_dataReady) {
+                m_dataReady = false;
+                emit dataReadyChanged();
+            }
+        });
+        connect(client, &IpcClient::eventReceived, this, [this](const QJsonObject &event) {
+            if (event.value("event") == "server.connected" && !m_stopping) {
+                m_dataReady = true;
+                emit dataReadyChanged();
+            }
+        });
+    }
     m_reason = m_platform->unavailableReason();
     m_requested = m_settings.value("enabled").toBool() && m_settings.value("autoRestore").toBool() &&
                   qEnvironmentVariable("NEKOTUNE_SAFE_MODE") != "1";
     reconcile();
+}
+
+void WallpaperManager::detachEngine() {
+    if (m_stopping)
+        return;
+    m_health.stop();
+    for (auto &[screen, output] : m_outputs) {
+        destroy(output);
+        output.state = "idle";
+        output.attempts = 0;
+        output.recoveryDeadline = 0;
+    }
+    m_engine.clear();
+    emit changed();
+}
+
+void WallpaperManager::reattachEngine(QQmlEngine *engine) {
+    if (m_stopping || !engine)
+        return;
+    m_engine = engine;
+    engine->addImageProvider(QStringLiteral("wallpaper-blur"), new WallpaperBlurProvider(m_blurCache));
+    reconcile();
+    emit changed();
 }
 
 bool WallpaperManager::linuxOverlay() const {
@@ -337,7 +374,7 @@ void WallpaperManager::destroy(Output &output) {
 void WallpaperManager::start(Output &output) {
     if (!m_engine || !output.screen || m_stopping)
         return;
-    QQmlComponent component(m_engine, QUrl("qrc:/qml/wallpaper/Wallpaper.qml"));
+    QQmlComponent component(m_engine, m_qmlBaseUrl.resolved(QUrl(QStringLiteral("wallpaper/Wallpaper.qml"))));
     auto *context = m_engine->rootContext();
     auto *app = qobject_cast<AppControllers *>(context->contextProperty("controllers").value<QObject *>());
     auto *client = qobject_cast<IpcClient *>(context->contextProperty("ipcClient").value<QObject *>());

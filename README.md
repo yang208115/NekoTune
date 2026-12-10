@@ -92,6 +92,23 @@ NEKOTUNE_SOCKET="$nekotune_profile/nekotune.sock" \
 
 此目录会保留此次运行的数据。分离运行时，两个终端必须使用相同的 `NEKOTUNE_HOME` 和 `NEKOTUNE_SOCKET`；仅改变 Socket 不会隔离曲库。
 
+### QML 热重载开发
+
+调优主程序 QML 界面或翻译文案时，可开启开发热重载模式，直接从源码目录加载并监听 `qml/` 与 `i18n/` 变更（无需重编译）：
+
+```sh
+# 推荐分离运行：后端常驻保持播放与曲库状态，仅前端热重载
+./build/backend/nekotune-backend
+./build/frontend/qt-qml/nekotune-qt-qml --qml-dev
+
+# 统一桌面程序同样支持
+./build/nekotune --qml-dev
+```
+
+- 可通过 `--qml-dev-dir <path>` 或环境变量 `NEKOTUNE_QML_DEV=1` / `NEKOTUNE_QML_DEV_DIR=<path>` 指定 `frontend/qt-qml` 目录。
+- 修改 `i18n/*.json` 时仅刷新词典绑定，不重建窗口；修改 `.qml` / `.js` / `qmldir` 时自动重建界面并保留当前页面路由、窗口几何与播放状态。
+- 在主窗口中可按 `Ctrl+Shift+R` 手动触发重载；若 QML 存在语法错误，将保留当前可用界面并在顶部提示错误，修复后可继续热重载。
+
 ## 使用
 
 ### 倍速播放

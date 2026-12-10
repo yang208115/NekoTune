@@ -69,6 +69,11 @@ target_link_libraries(nekotune_playback_window_test PRIVATE nekotune_frontend Qt
 nekotune_add_qt_test(NAME nekotune_playback_window_test COMMAND nekotune_playback_window_test)
 set_tests_properties(nekotune_playback_window_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=Fusion")
+add_executable(nekotune_qml_hot_reload_test qml_hot_reload_test.cpp ../frontend/qt-qml/resources.qrc)
+target_link_libraries(nekotune_qml_hot_reload_test PRIVATE nekotune_frontend Qt6::Test Qt6::QuickControls2)
+nekotune_add_qt_test(NAME nekotune_qml_hot_reload_test COMMAND nekotune_qml_hot_reload_test)
+set_tests_properties(nekotune_qml_hot_reload_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=${NEKOTUNE_TEST_QPA};QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=Fusion")
 add_executable(nekotune_system_tray_test system_tray_test.cpp ../frontend/qt-qml/resources.qrc)
 target_link_libraries(nekotune_system_tray_test PRIVATE nekotune_core nekotune_frontend Qt6::Test)
 nekotune_add_qt_test(NAME nekotune_system_tray_test COMMAND nekotune_system_tray_test)

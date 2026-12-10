@@ -2,22 +2,24 @@
 #include "app_paths.h"
 #include <QDebug>
 
+#include <QDir>
 #include <QFile>
 #include <QLocale>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonParseError>
 #include <QProcessEnvironment>
 
 // Language precedence is explicit environment, saved preference, then system.
-// Both supported catalogs are embedded resources loaded once at startup.
+// Both supported catalogs default to embedded resources and can be overridden
+// from a development directory during QML hot-reload sessions.
 // Unsupported language variants normalize to English except zh variants.
 // Passing language into text() bindings makes catalog changes observable
 // to QML without recreating every page or controller.
 I18n::I18n(QObject *parent)
     : QObject(parent)
 {
-    m_translations.insert(QStringLiteral("en"), loadCatalog(QStringLiteral(":/i18n/en.json")));
-    m_translations.insert(QStringLiteral("zh"), loadCatalog(QStringLiteral(":/i18n/zh.json")));
+    reloadCatalogs();
 
     const auto environmentLanguage = QProcessEnvironment::systemEnvironment()
                                          .value(QStringLiteral("NEKOTUNE_LANGUAGE"));
@@ -74,18 +76,78 @@ QString I18n::countText(const QString &key, int count, const QString &locale) co
     return QStringLiteral("%1 %2").arg(count).arg(unit);
 }
 
-QHash<QString, QString> I18n::loadCatalog(const QString &resourcePath)
+void I18n::setCatalogDirectory(const QString &directory)
 {
+    const auto normalized = directory.isEmpty() ? QString() : QDir::cleanPath(directory);
+    if (m_catalogDirectory == normalized) {
+        return;
+    }
+    m_catalogDirectory = normalized;
+    reloadCatalogs();
+}
+
+bool I18n::reloadCatalogs()
+{
+    bool allOk = true;
+    bool anyReloaded = false;
+    const QStringList langs{QStringLiteral("en"), QStringLiteral("zh")};
+    for (const auto &lang : langs) {
+        const QString resourcePath = QStringLiteral(":/i18n/%1.json").arg(lang);
+        const QString diskPath = m_catalogDirectory.isEmpty()
+            ? QString()
+            : QDir(m_catalogDirectory).filePath(QStringLiteral("%1.json").arg(lang));
+        const QString sourcePath = diskPath.isEmpty() ? resourcePath : diskPath;
+
+        bool ok = false;
+        auto catalog = loadCatalog(sourcePath, &ok);
+        if (ok) {
+            m_translations.insert(lang, std::move(catalog));
+            anyReloaded = true;
+            continue;
+        }
+
+        allOk = false;
+        if (!diskPath.isEmpty()) {
+            qWarning() << "Failed to reload i18n catalog from" << diskPath << "- keeping existing entries";
+            if (!m_translations.contains(lang)) {
+                bool fallbackOk = false;
+                auto fallback = loadCatalog(resourcePath, &fallbackOk);
+                if (fallbackOk) {
+                    m_translations.insert(lang, std::move(fallback));
+                }
+            }
+        }
+    }
+
+    if (anyReloaded && !m_language.isEmpty()) {
+        emit languageChanged();
+    }
+    return allOk;
+}
+
+QHash<QString, QString> I18n::loadCatalog(const QString &resourcePath, bool *ok)
+{
+    if (ok) {
+        *ok = false;
+    }
     QFile file(resourcePath);
     if (!file.open(QIODevice::ReadOnly)) {
         return {};
     }
 
-    const auto document = QJsonDocument::fromJson(file.readAll());
+    QJsonParseError parseError;
+    const auto document = QJsonDocument::fromJson(file.readAll(), &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        return {};
+    }
+
     const auto object = document.object();
     QHash<QString, QString> catalog;
     for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
         catalog.insert(it.key(), it.value().toString());
+    }
+    if (ok) {
+        *ok = true;
     }
     return catalog;
 }

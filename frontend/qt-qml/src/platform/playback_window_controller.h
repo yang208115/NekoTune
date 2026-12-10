@@ -5,6 +5,7 @@
 #include <QPointer>
 #include <QRect>
 #include <QTimer>
+#include <QUrl>
 #include <QWindow>
 
 class QQmlEngine;
@@ -21,10 +22,19 @@ class PlaybackWindowController final : public QObject {
     Q_PROPERTY(bool wayland READ wayland CONSTANT)
     Q_PROPERTY(bool canLockDesktopLyrics READ canLockDesktopLyrics NOTIFY changed)
   public:
+    struct ReloadState {
+        bool miniMode = false;
+        bool desktopLyricsVisible = false;
+        bool desktopLyricsLocked = false;
+    };
+
     explicit PlaybackWindowController(QObject *parent = nullptr,
                                       const QString &platform = {});
     ~PlaybackWindowController() override;
+    void setQmlBaseUrl(const QUrl &baseUrl);
     void initialize(QQmlEngine *engine, QWindow *mainWindow);
+    ReloadState detachForReload();
+    void reattachEngine(QQmlEngine *engine, QWindow *mainWindow, const ReloadState &state);
     bool miniMode() const { return m_miniMode; }
     bool miniAlwaysOnTop() const { return m_alwaysOnTop; }
     bool desktopLyricsVisible() const;
@@ -54,6 +64,8 @@ class PlaybackWindowController final : public QObject {
   private:
     QPointer<QQmlEngine> m_engine;
     QPointer<QWindow> m_main, m_mini, m_lyrics;
+    QMetaObject::Connection m_mainStateConn;
+    QUrl m_qmlBaseUrl{QStringLiteral("qrc:/qml/")};
     QTimer m_saveTimer;
     QJsonObject m_preferences;
     QString m_platform;
