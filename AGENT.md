@@ -87,14 +87,24 @@ QML → 功能控制器／模型 → IpcClient → 本地 Socket
 
 ## 7. 验证
 
-根据改动选择检查。代码变更完成后构建并运行相关测试；跨层或交付前运行完整 CTest：
+- **禁止擅自运行全量测试**：默认仅构建并运行与本次改动直接相关的最小范围测试，不得自行触发完整 `ctest` 或批量跑无关测试套件。
+- **全量测试必须先征得用户同意**：若认为需要运行全量测试，必须提前向用户说明**本次改动的范围与大小**，以及**需要全量测试的具体原因**，经用户明确同意后方可执行。
+
+常规按需验证示例：
 
 ```sh
 cmake -S . -B build
-cmake --build build -j2
+cmake --build build --target <目标> -j2
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+ctest --test-dir build --output-on-failure -R <相关测试>
+git diff --check
+```
+
+全量 CTest（**仅在用户明确同意后执行**）：
+
+```sh
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
 ctest --test-dir build --output-on-failure
-git diff --check
 ```
 
 依赖边界检查可单独执行：
