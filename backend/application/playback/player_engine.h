@@ -5,6 +5,7 @@
 #include "domain/playback/source_resolver.h"
 #include <QSet>
 #include <QTimer>
+#include <optional>
 namespace nekotune {
 /// Coordinates persisted queue selection and playback; storage and decoding stay in adapters.
 class PlayerEngine final : public QObject {
@@ -14,7 +15,11 @@ class PlayerEngine final : public QObject {
                  std::unique_ptr<IShuffleStrategy> strategy = std::make_unique<ShuffleBagStrategy>(),
                  PlaybackMode mode = PlaybackMode::Sequential,
                  PlaybackOrderService::ModeSaver saveMode = {}, double playbackRate = 1.0,
-                 std::function<bool(double)> saveRate = {});
+                 std::function<bool(double)> saveRate = {},
+                 std::optional<double> initialVolume = std::nullopt,
+                 std::function<bool(double)> saveVolume = {},
+                 int volumeSaveDelayMs = 250);
+    ~PlayerEngine() override;
     /// Persist a mode before making it authoritative for navigation or UI state.
     /// The injected mode saver may reject the change without consuming shuffle history.
     /// No change notification is emitted when the requested mode is already active.
@@ -103,6 +108,7 @@ class PlayerEngine final : public QObject {
     void loadCurrent(bool play, bool resetPlayCount = true, PlayerState idleState = PlayerState::Paused);
     void clearSource();
     void setState(PlayerState state);
+    void flushVolumeSave();
     IPlaybackBackend &m_backend;
     QueueService &m_queue;
     PlaybackOrderService m_order;
@@ -131,5 +137,8 @@ class PlayerEngine final : public QObject {
     QSet<QString> m_reloadingExtensions;
     PlaybackCapabilities m_capabilities;
     std::function<bool(double)> m_saveRate;
+    std::function<bool(double)> m_saveVolume;
+    QTimer m_volumeSaveTimer;
+    std::optional<double> m_pendingVolumeSave;
 };
 } // namespace nekotune

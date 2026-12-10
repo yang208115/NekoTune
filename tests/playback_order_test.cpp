@@ -23,16 +23,17 @@ class OrderAudio final : public TestAudioBackend {
     qint64 clock = 0;
     bool playing = false;
     int loads = 0;
+    double level = .8;
     void setSource(const QUrl &value) override { path = value; clock = 0; ++loads; }
     QUrl source() const override { return path; }
     void play() override { playing = true; emit stateChanged(PlayerState::Playing); }
     void pause() override { playing = false; emit stateChanged(PlayerState::Paused); }
     void stop() override { playing = false; clock = 0; emit stateChanged(PlayerState::Stopped); }
     void seek(qint64 value) override { clock = value; }
-    void setVolume(double) override {}
+    void setVolume(double value) override { level = value; }
     qint64 position() const override { return clock; }
     qint64 duration() const override { return 30000; }
-    double volume() const override { return .8; }
+    double volume() const override { return level; }
     AudioMetadata metadata() const override { return {}; }
 };
 
@@ -671,11 +672,126 @@ class PlaybackOrderTest final : public QObject {
         QCOMPARE(restored.call("player.status").value("data").toObject().value("playback_mode").toString(), "shuffle");
         // Corrupt settings exercise the existing atomic writer's refusal to overwrite other settings.
         QFile settings(AppPaths::configFile("settings.json"));
+        QVERIFY(settings.open(QIODevice::ReadOnly));
+        const auto previousSettings = settings.readAll();
+        settings.close();
         QVERIFY(settings.open(QIODevice::WriteOnly));
         settings.write("broken"); settings.close();
         QCOMPARE(restored.call("player.set_playback_mode", {{"mode", "repeat_all"}}).value("status").toString(), "error");
         QCOMPARE(restored.call("player.status").value("data").toObject().value("playback_mode").toString(), "shuffle");
         runtime.stop();
+        QVERIFY(settings.open(QIODevice::WriteOnly));
+        QCOMPARE(settings.write(previousSettings), previousSettings.size());
+        settings.close();
+    }
+    void volumePersistenceDebounceAndClientSync() {
+        {
+            QTemporaryDir directory;
+            StoreFixture store(directory.filePath("volume.sqlite3"));
+            QueueService queues(store.queueRepo, store.songRepo, store.db);
+            for (double invalid : {-0.5, 1.5, std::numeric_limits<double>::quiet_NaN()}) {
+                OrderAudio audio;
+                int saveCount = 0;
+                PlayerEngine player(audio, queues, std::make_unique<ShuffleBagStrategy>(), PlaybackMode::Sequential,
+                                    {}, 1.0, {}, invalid,
+                                    [&](double) {
+                                        ++saveCount;
+                                        return true;
+                                    },
+                                    25);
+                QCOMPARE(audio.volume(), 0.8);
+                QCOMPARE(player.snapshot().volume, 0.8);
+                QCOMPARE(saveCount, 0);
+            }
+            {
+                OrderAudio audio;
+                QList<double> savedValues;
+                bool allowSave = true;
+                PlayerEngine player(audio, queues, std::make_unique<ShuffleBagStrategy>(), PlaybackMode::Sequential,
+                                    {}, 1.0, {}, 0.35,
+                                    [&](double volume) {
+                                        if (!allowSave)
+                                            return false;
+                                        savedValues.append(volume);
+                                        return true;
+                                    },
+                                    40);
+                QCOMPARE(audio.volume(), 0.35);
+                QCOMPARE(player.snapshot().volume, 0.35);
+                QVERIFY(savedValues.isEmpty());
+
+                QVERIFY(player.setVolume(0.2));
+                QVERIFY(player.setVolume(0.4));
+                QVERIFY(player.setVolume(0.6));
+                QCOMPARE(audio.volume(), 0.6);
+                QCOMPARE(player.snapshot().volume, 0.6);
+                QTRY_COMPARE(savedValues.size(), 1);
+                QCOMPARE(savedValues.constFirst(), 0.6);
+
+                QVERIFY(player.setVolume(0.0));
+                QCOMPARE(audio.volume(), 0.0);
+                QCOMPARE(player.snapshot().volume, 0.0);
+                player.shutdown();
+                QCOMPARE(savedValues.size(), 2);
+                QCOMPARE(savedValues.constLast(), 0.0);
+                QTest::qWait(80);
+                QCOMPARE(savedValues.size(), 2);
+            }
+            {
+                OrderAudio audio;
+                PlayerEngine player(audio, queues, std::make_unique<ShuffleBagStrategy>(), PlaybackMode::Sequential,
+                                    {}, 1.0, {}, 0.5, [](double) { return false; }, 20);
+                QSignalSpy errorSpy(&player, &PlayerEngine::errorOccurred);
+                QVERIFY(player.setVolume(0.7));
+                QTRY_COMPARE(errorSpy.count(), 1);
+            }
+        }
+
+        for (const auto &bad : {QJsonValue(1.5), QJsonValue(-0.1), QJsonValue("loud"), QJsonValue(true)}) {
+            QVERIFY(AppPaths::saveSetting("volume", bad));
+            BackendRuntime runtime([] { return std::make_unique<OrderAudio>(); });
+            QVERIFY2(runtime.start(), qPrintable(runtime.errorString()));
+            OrderPeer peer;
+            QVERIFY(peer.connect(runtime.serverName()));
+            QCOMPARE(peer.event("server.connected").value("data").toObject().value("volume").toDouble(), 0.8);
+            runtime.stop();
+        }
+
+        BackendRuntime runtime([] { return std::make_unique<OrderAudio>(); });
+        QVERIFY2(runtime.start(), qPrintable(runtime.errorString()));
+        OrderPeer first, second;
+        QVERIFY(first.connect(runtime.serverName()));
+        QVERIFY(second.connect(runtime.serverName()));
+        IpcClient client;
+        PlaybackController controller(client);
+        client.connectBackend();
+        QTRY_VERIFY(client.connected());
+
+        const auto reply = first.call("player.set_volume", {{"volume", 0.42}});
+        QCOMPARE(reply.value("status").toString(), QString("ok"));
+        QCOMPARE(reply.value("data").toObject().value("volume").toDouble(), 0.42);
+        QCOMPARE(second.event("player.volume_changed").value("volume").toDouble(), 0.42);
+        QTRY_COMPARE(controller.volume(), 0.42);
+        QTRY_COMPARE(AppPaths::setting("volume").toDouble(), 0.42);
+        QVERIFY(AppPaths::setting("lyrics_offline").toBool());
+
+        runtime.stop();
+        QVERIFY(runtime.start());
+        OrderPeer restored;
+        QVERIFY(restored.connect(runtime.serverName()));
+        QCOMPARE(restored.event("server.connected").value("data").toObject().value("volume").toDouble(), 0.42);
+        QCOMPARE(restored.call("player.status").value("data").toObject().value("volume").toDouble(), 0.42);
+
+        QCOMPARE(restored.call("player.set_volume", {{"volume", 0.0}}).value("status").toString(), QString("ok"));
+        runtime.stop();
+        QCOMPARE(AppPaths::setting("volume").toDouble(), 0.0);
+        QVERIFY(runtime.start());
+        OrderPeer muted;
+        QVERIFY(muted.connect(runtime.serverName()));
+        QCOMPARE(muted.event("server.connected").value("data").toObject().value("volume").toDouble(), 0.0);
+        QCOMPARE(muted.call("player.status").value("data").toObject().value("volume").toDouble(), 0.0);
+        runtime.stop();
+        QVERIFY(AppPaths::saveSetting("volume", 0.8));
     }
 };
 QTEST_GUILESS_MAIN(PlaybackOrderTest)

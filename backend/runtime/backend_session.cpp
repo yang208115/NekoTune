@@ -12,6 +12,7 @@
 #include <QPointer>
 #include <QTimer>
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <tuple>
 namespace nekotune {
@@ -24,6 +25,13 @@ AudioOutputSelection savedAudioOutput() {
     const auto saved = AppPaths::setting("audio_output").toObject();
     return {saved.value("device_id").toString(), saved.value("device_name").toString(),
             saved.value("port_id").toString(), saved.value("port_name").toString()};
+}
+double savedVolume() {
+    const auto saved = AppPaths::setting("volume");
+    if (!saved.isDouble())
+        return 0.8;
+    const double value = saved.toDouble();
+    return std::isfinite(value) && value >= 0.0 && value <= 1.0 ? value : 0.8;
 }
 // Providers are parented before the service is moved to its worker thread.
 // That move carries their child network objects into the same thread affinity.
@@ -58,7 +66,9 @@ BackendSession::BackendSession(std::unique_ptr<IPlaybackBackend> audio)
               .value_or(PlaybackMode::Sequential),
           [](PlaybackMode mode) { return AppPaths::saveSetting("playback_mode", toString(mode)); },
           AppPaths::setting("playback_rate").toDouble(1.0),
-          [](double rate) { return AppPaths::saveSetting("playback_rate", rate); }),
+          [](double rate) { return AppPaths::saveSetting("playback_rate", rate); },
+          savedVolume(),
+          [](double volume) { return AppPaths::saveSetting("volume", volume); }),
       m_history(m_player, *m_audio, m_historyRepository),
       m_audioOutputs(*m_audio, savedAudioOutput(),
                      [](const AudioOutputSelection &selected) {

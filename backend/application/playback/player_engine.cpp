@@ -9,11 +9,24 @@ namespace nekotune {
 PlayerEngine::PlayerEngine(IPlaybackBackend &backend, QueueService &queue,
                            std::unique_ptr<IShuffleStrategy> strategy, PlaybackMode mode,
                            PlaybackOrderService::ModeSaver saveMode, double playbackRate,
-                           std::function<bool(double)> saveRate)
+                           std::function<bool(double)> saveRate,
+                           std::optional<double> initialVolume,
+                           std::function<bool(double)> saveVolume,
+                           int volumeSaveDelayMs)
     : m_backend(backend), m_queue(queue), m_order(std::move(strategy), mode, std::move(saveMode)),
-      m_saveRate(std::move(saveRate)) {
+      m_saveRate(std::move(saveRate)), m_saveVolume(std::move(saveVolume)) {
     m_backend.setPlaybackRate(std::isfinite(playbackRate) && playbackRate >= .5 && playbackRate <= 2.0
                                  && m_backend.supportsPlaybackRate() ? playbackRate : 1.0);
+    if (initialVolume) {
+        const double volume =
+            std::isfinite(*initialVolume) && *initialVolume >= 0.0 && *initialVolume <= 1.0
+                ? *initialVolume
+                : 0.8;
+        m_backend.setVolume(volume);
+    }
+    m_volumeSaveTimer.setSingleShot(true);
+    m_volumeSaveTimer.setInterval(std::max(0, volumeSaveDelayMs));
+    connect(&m_volumeSaveTimer, &QTimer::timeout, this, &PlayerEngine::flushVolumeSave);
     m_order.reset(queue.queue());
     connect(&queue, &QueueService::changed, this, [this] {
         if (!m_navigating) {
@@ -544,11 +557,29 @@ Result<void> PlayerEngine::seekTrack(qint64 value, bool relative, std::optional<
         return next(true);
     return seek(qMax<qint64>(0, target));
 }
+PlayerEngine::~PlayerEngine() {
+    m_shuttingDown = true;
+    flushVolumeSave();
+}
+void PlayerEngine::flushVolumeSave() {
+    m_volumeSaveTimer.stop();
+    if (!m_pendingVolumeSave)
+        return;
+    const double volume = *m_pendingVolumeSave;
+    m_pendingVolumeSave.reset();
+    if (m_saveVolume && !m_saveVolume(volume) && !m_shuttingDown)
+        emit errorOccurred(QStringLiteral("Unable to save volume"));
+}
 Result<void> PlayerEngine::setVolume(double volume) {
     if (!std::isfinite(volume) || volume < 0 || volume > 1)
         return failure(QStringLiteral("Volume must be between 0 and 1"));
     m_backend.setVolume(volume);
-    emit volumeChanged(m_backend.volume());
+    const double applied = m_backend.volume();
+    if (m_saveVolume) {
+        m_pendingVolumeSave = applied;
+        m_volumeSaveTimer.start();
+    }
+    emit volumeChanged(applied);
     return {};
 }
 Result<void> PlayerEngine::setPlaybackRate(double rate) {
@@ -653,6 +684,7 @@ void PlayerEngine::metadataBatchUpdated(const QVector<SongMetadata> &metadata) {
 void PlayerEngine::shutdown() {
     emit listeningFinished("shutdown");
     m_shuttingDown = true;
+    flushVolumeSave();
     invalidatePreload();
     ++m_sourceGeneration;
     m_resolving = false;

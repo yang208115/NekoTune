@@ -135,7 +135,7 @@ Linux MPRIS 位于桌面端的会话总线，对外进度／时长为微秒，�
 
 ### `player.set_volume`
 
-设置音量，取值范围为 `0` 到 `1`。
+设置音量，取值范围为 `0` 到 `1`。音量会持久化至 `config/settings.json`（未设置或非法值时默认 `0.8`，`0` 作为静音保留并在下次启动时恢复）。
 
 ```json
 {"id":7,"method":"player.set_volume","params":{"volume":0.8}}
