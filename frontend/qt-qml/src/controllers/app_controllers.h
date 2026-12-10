@@ -6,6 +6,7 @@
 #include "controllers/library_controller.h"
 #include "controllers/library_storage_controller.h"
 #include "controllers/lyrics_controller.h"
+#include "controllers/navidrome_controller.h"
 #include "controllers/playback_controller.h"
 #include "controllers/playlist_controller.h"
 #include "controllers/queue_controller.h"
@@ -33,6 +34,7 @@ class AppControllers final : public QObject {
     Q_PROPERTY(AiController *ai MEMBER ai CONSTANT)
     Q_PROPERTY(ExtensionsController *extensions MEMBER extensions CONSTANT)
     Q_PROPERTY(ThemeController *theme MEMBER theme CONSTANT)
+    Q_PROPERTY(NavidromeController *navidrome MEMBER navidrome CONSTANT)
     Q_PROPERTY(QString databasePath READ databasePath NOTIFY databasePathChanged)
   public:
     explicit AppControllers(IpcClient &client);
@@ -50,6 +52,7 @@ class AppControllers final : public QObject {
     AiController *ai;
     ExtensionsController *extensions;
     ThemeController *theme;
+    NavidromeController *navidrome;
   signals:
     void databasePathChanged();
 

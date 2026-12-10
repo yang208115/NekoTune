@@ -24,7 +24,12 @@ Item {
         anchors.bottomMargin: 4
         controller: page.controllers.library
         storage: page.controllers.storage || null
+        navidrome: page.controllers.navidrome || null
         connected: page.transport.connected
+        onSearchInNavidromeRequested: query => {
+            if (typeof page.shell.openNavidromeSearch === "function")
+                page.shell.openNavidromeSearch(query)
+        }
         currentSong: page.shell.song
         playing: page.shell.isPlaying
         currentDuration: page.shell.duration

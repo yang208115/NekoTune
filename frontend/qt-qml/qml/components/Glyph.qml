@@ -355,6 +355,19 @@ Canvas {
             ctx.beginPath()
             ctx.moveTo(w * 0.24, h * 0.24); ctx.lineTo(w * 0.24, h * 0.44); ctx.lineTo(w * 0.44, h * 0.44)
             ctx.stroke()
+        } else if (k === "navidrome") {
+            ctx.beginPath(); ctx.arc(w * 0.5, h * 0.5, w * 0.34, 0, Math.PI * 2); ctx.stroke()
+            ctx.beginPath(); ctx.arc(w * 0.5, h * 0.5, w * 0.14, 0, Math.PI * 2); ctx.stroke()
+            ctx.beginPath(); ctx.arc(w * 0.5, h * 0.5, w * 0.04, 0, Math.PI * 2); ctx.fill()
+        } else if (k === "heart" || k === "heart_filled") {
+            ctx.beginPath()
+            ctx.moveTo(w * 0.5, h * 0.80)
+            ctx.bezierCurveTo(w * 0.16, h * 0.58, w * 0.14, h * 0.28, w * 0.34, h * 0.24)
+            ctx.bezierCurveTo(w * 0.44, h * 0.22, w * 0.5, h * 0.31, w * 0.5, h * 0.36)
+            ctx.bezierCurveTo(w * 0.5, h * 0.31, w * 0.56, h * 0.22, w * 0.66, h * 0.24)
+            ctx.bezierCurveTo(w * 0.86, h * 0.28, w * 0.84, h * 0.58, w * 0.5, h * 0.80)
+            if (k === "heart_filled") ctx.fill()
+            else ctx.stroke()
         } else {
             ctx.beginPath()
             ctx.arc(w / 2, h / 2, 2, 0, Math.PI * 2)

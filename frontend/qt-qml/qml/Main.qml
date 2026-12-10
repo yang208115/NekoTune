@@ -138,6 +138,22 @@ ApplicationWindow {
         audioEngineModule = moduleId || "dsp_rack"
         navigate("audio_engine")
     }
+    function openSettingsCategory(categoryId) {
+        navigate("settings")
+        Qt.callLater(() => {
+            const page = pageItem("settings")
+            if (page && typeof page.choose === "function")
+                page.choose(categoryId || "general")
+        })
+    }
+    function openNavidromeSearch(query) {
+        navigate("navidrome")
+        Qt.callLater(() => {
+            const page = pageItem("navidrome")
+            if (page && typeof page.openSearch === "function")
+                page.openSearch(query || "")
+        })
+    }
     function navigateTo(id, playlistId) {
         nowPlayingOpen = false
         queueOpen = false

@@ -7,11 +7,12 @@ AppControllers::AppControllers(IpcClient &client)
       history(new HistoryController(client)), tags(new TagController(client)),
       lyrics(new LyricsController(client)), settings(new SettingsController(client)),
       ai(new AiController(client)), extensions(new ExtensionsController(client)),
-      theme(new ThemeController(client, *extensions)) {
+      theme(new ThemeController(client, *extensions)),
+      navidrome(new NavidromeController(client)) {
     registerExtensionQmlTypes();
     for (QObject *object :
          QList<QObject *>{static_cast<QObject *>(playback), audioOutput, queue, playlists, library, history,
-                          tags, lyrics, settings, ai, extensions, theme, storage})
+                          tags, lyrics, settings, ai, extensions, theme, storage, navidrome})
         object->setParent(this);
     connect(&client, &IpcClient::eventReceived, this, [this](const QJsonObject &event) {
         if (event.value("event") != "server.connected")

@@ -21,7 +21,8 @@ Item {
         {id: "library", title: "storage_title", icon: "music"},
         {id: "desktop", title: "window_modes", icon: "mini"},
         {id: "appearance", title: "appearance", icon: "extension"},
-        {id: "ai", title: "ai_settings", icon: "edit"}
+        {id: "ai", title: "ai_settings", icon: "edit"},
+        {id: "navidrome", title: "navidrome", icon: "navidrome"}
     ]
     onSettingsPagesChanged: {
         if (shell && shell.settingsSection && shell.settingsSection !== "appearance" && !settingsPages.some(item => item.id === shell.settingsSection)) shell.settingsSection = ""
@@ -77,6 +78,7 @@ Item {
                         onAppearanceRequested: page.shell.navigate("appearance")
                         databasePath: page.shell.databasePath
                         client: page.controllers.settings; ai: page.controllers.ai
+                        navidrome: page.controllers.navidrome || null
                         audioOutput: page.controllers.audioOutput || null
                         playback: page.controllers.playback || null
                         storage: page.controllers.storage || null

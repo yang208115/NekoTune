@@ -187,6 +187,10 @@ else()
     nekotune_add_qt_test(NAME nekotune_ai_test COMMAND nekotune_ai_test)
 endif()
 
+add_executable(nekotune_navidrome_test navidrome_test.cpp)
+target_link_libraries(nekotune_navidrome_test PRIVATE nekotune_core nekotune_frontend Qt6::Network Qt6::Test)
+nekotune_add_qt_test(NAME nekotune_navidrome_test COMMAND nekotune_navidrome_test)
+
 # Other platforms opt in to creating temporary entries in their native keychain.
 option(NEKOTUNE_TEST_NATIVE_KEYCHAIN "Run tests using the native system keychain" OFF)
 add_executable(nekotune_system_credential_store_test system_credential_store_test.cpp)

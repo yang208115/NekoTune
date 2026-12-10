@@ -39,6 +39,7 @@ GlassCard {
         const icons = {
             home: "home",
             library: "music",
+            navidrome: "navidrome",
             music_sources: "cloud",
             queue: "playlist",
             lyrics: "lyrics",

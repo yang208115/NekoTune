@@ -14,8 +14,10 @@ Item {
     id: root
     required property var controller
     property var storage: null
+    property var navidrome: null
     property bool externalSearch: false
     property var exportingIds: []
+    signal searchInNavidromeRequested(string query)
     FolderDialog {
         id: exportFolder
         title: i18n.text("storage_export", i18n.language)
@@ -130,19 +132,31 @@ Item {
     signal editTagRequested(var tag)
     function focusSearch() { search.forceActiveFocus(); search.selectAll() }
     function songActions(song) {
-        return [
+        const isLocal = !song.source || song.source.kind === "local"
+        const actions = [
             {key: "play", label: i18n.text("play", i18n.language), enabled: Boolean(song.available) && root.connected},
             {key: "next", label: i18n.text("play_next", i18n.language), enabled: Boolean(song.available) && root.connected},
             {key: "queue", label: i18n.text("add_to_queue_end", i18n.language), enabled: Boolean(song.available) && root.connected},
-            {key: "playlist", label: i18n.text("add_to_playlist", i18n.language), enabled: Boolean(song.available) && root.connected},
-            {key: "edit", label: i18n.text("edit_info", i18n.language), enabled: root.connected},
-            {key: "delete", label: i18n.text("delete", i18n.language), destructive: true, enabled: root.connected && !root.deletePending}
+            {key: "playlist", label: i18n.text("add_to_playlist", i18n.language), enabled: Boolean(song.available) && root.connected}
         ]
+        if (root.navidrome && root.navidrome.configured) {
+            actions.push({
+                key: "sync_navidrome",
+                label: i18n.text("navidrome_sync_to_remote", i18n.language),
+                enabled: Boolean(song.available) && isLocal && root.connected && !root.navidrome.syncRunning
+            })
+        }
+        actions.push({key: "edit", label: i18n.text("edit_info", i18n.language), enabled: root.connected})
+        actions.push({key: "delete", label: i18n.text("delete", i18n.language), destructive: true, enabled: root.connected && !root.deletePending})
+        return actions
     }
     function songAction(action, song) {
         if (action === "play") requestPlay(Number(song.song_id))
         else if (action === "queue" || action === "next") queueSongsRequested([Number(song.song_id)], action === "next")
         else if (action === "playlist") addToPlaylist(song)
+        else if (action === "sync_navidrome") {
+            if (root.navidrome) root.navidrome.syncSongs([Number(song.song_id)], true)
+        }
         else if (action === "edit") editRequested(song)
         else if (action === "delete") {
             controller.selectRow(Number(song.song_id))
@@ -195,6 +209,14 @@ Item {
                 visible: root.storage !== null
                 enabled: root.connected && root.selectedSongIds.length > 0 && root.storage && !root.storage.busy
                 onClicked: { root.exportingIds = root.selectedSongIds.slice(); exportFolder.open() }
+            }
+            TextButton {
+                objectName: "librarySyncNavidromeSelected"
+                text: i18n.text("navidrome_sync_to_remote", i18n.language)
+                subtle: true
+                visible: Boolean(root.navidrome && root.navidrome.configured)
+                enabled: root.connected && root.selectedSongIds.length > 0 && root.navidrome && !root.navidrome.syncRunning
+                onClicked: if (root.navidrome) root.navidrome.syncSongs(root.selectedSongIds.slice(), true)
             }
             InputField {
                 id: search
@@ -305,6 +327,12 @@ Item {
             color: Theme.statusWarning
             wrapMode: Text.WrapAnywhere
         }
+        NavidromeSyncBanner {
+            Layout.fillWidth: true
+            navidrome: root.navidrome
+            translator: i18n
+            connected: root.connected
+        }
         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.glassBorder }
         GlassCard {
             Layout.fillWidth: true
@@ -379,6 +407,34 @@ Item {
                         Label { objectName: "libraryEmptyMessage"; anchors.horizontalCenter: parent.horizontalCenter; text: i18n.text(root.hasFilters ? "library_no_filter_matches" : "empty_library", i18n.language); color: Theme.textMuted }
                         TextButton { objectName: "libraryEmptyResetButton"; anchors.horizontalCenter: parent.horizontalCenter; visible: root.hasFilters; text: i18n.text("library_reset_view", i18n.language); subtle: true; onClicked: root.controller.resetFilters() }
                         TextButton { anchors.horizontalCenter: parent.horizontalCenter; visible: !root.hasFilters; text: i18n.text("import_music", i18n.language); enabled: root.connected; onClicked: root.importRequested() }
+                    }
+                }
+                GlassCard {
+                    objectName: "libraryNavidromeSearchBanner"
+                    Layout.fillWidth: true
+                    visible: Boolean(root.navidrome && root.navidrome.configured && root.controller.searchText.trim().length > 0)
+                    implicitHeight: navBridgeRow.implicitHeight + 16
+                    radius: Theme.glassRadiusSm
+                    RowLayout {
+                        id: navBridgeRow
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        spacing: 10
+                        Glyph { kind: "navidrome"; size: 16; color: Theme.accentPrimary }
+                        Label {
+                            Layout.fillWidth: true
+                            text: i18n.text("library_search_in_navidrome", i18n.language).replace("%1", root.controller.searchText.trim())
+                            color: Theme.textSecondary
+                            elide: Text.ElideRight
+                            textFormat: Text.PlainText
+                        }
+                        TextButton {
+                            objectName: "librarySearchNavidromeButton"
+                            text: i18n.text("navidrome_open_search")
+                            subtle: true
+                            enabled: root.connected
+                            onClicked: root.searchInNavidromeRequested(root.controller.searchText.trim())
+                        }
                     }
                 }
             }

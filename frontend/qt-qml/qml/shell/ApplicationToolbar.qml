@@ -7,6 +7,8 @@ import "../components"
 Item {
     id: toolbar
     required property var shell
+    readonly property var navidrome: shell && shell.app && shell.app.navidrome ? shell.app.navidrome : null
+    readonly property bool onNavidrome: Boolean(shell && shell.viewMode === "navidrome" && !shell.nowPlayingOpen && navidrome && navidrome.configured)
     implicitHeight: 52
     function focusSearch() { search.forceActiveFocus(); search.selectAll() }
     function t(key) { return shell.translator.text(key, shell.translator.language) }
@@ -53,17 +55,30 @@ Item {
                 leftPadding: 34
                 rightPadding: 64
                 cornerRadius: Theme.radiusFull
-                placeholderText: toolbar.t("desktop_search_library")
+                placeholderText: toolbar.t(toolbar.onNavidrome ? "navidrome_search_placeholder" : "desktop_search_library")
                 Accessible.name: placeholderText
-                text: toolbar.shell.app.library.searchText
+                text: toolbar.onNavidrome ? toolbar.navidrome.searchText : toolbar.shell.app.library.searchText
                 enabled: toolbar.shell.transport.connected
                 onTextEdited: {
-                    toolbar.shell.app.library.searchText = text
-                    if (toolbar.shell.viewMode !== "library" || toolbar.shell.nowPlayingOpen) toolbar.shell.navigate("library")
+                    if (toolbar.onNavidrome) {
+                        toolbar.navidrome.closeDetail()
+                        toolbar.navidrome.setActiveTab("search")
+                        toolbar.navidrome.setSearchText(text)
+                        toolbar.navidrome.search(text)
+                    } else {
+                        toolbar.shell.app.library.searchText = text
+                        if (toolbar.shell.viewMode !== "library" || toolbar.shell.nowPlayingOpen) toolbar.shell.navigate("library")
+                    }
                 }
                 onAccepted: {
-                    toolbar.shell.navigate("library")
-                    Qt.callLater(() => { const page = toolbar.shell.currentPage(); if (page) page.focusSearch() })
+                    if (toolbar.onNavidrome) {
+                        toolbar.navidrome.closeDetail()
+                        toolbar.navidrome.setActiveTab("search")
+                        toolbar.navidrome.search(text)
+                    } else {
+                        toolbar.shell.navigate("library")
+                        Qt.callLater(() => { const page = toolbar.shell.currentPage(); if (page) page.focusSearch() })
+                    }
                 }
             }
             Glyph {

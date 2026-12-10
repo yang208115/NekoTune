@@ -15,6 +15,7 @@ Item {
     required property var client
     required property var translator
     property var ai: null
+    property var navidrome: null
     property var audioOutput: null
     property var playback: null
     property var desktop: null
@@ -150,6 +151,14 @@ Item {
             Layout.fillWidth: true
             visible: root.shows("ai") && root.ai !== null
             ai: root.ai
+            translator: root.translator
+            connected: root.connected
+        }
+
+        NavidromeSettingsPanel {
+            Layout.fillWidth: true
+            visible: root.shows("navidrome") && root.navidrome !== null
+            navidrome: root.navidrome
             translator: root.translator
             connected: root.connected
         }

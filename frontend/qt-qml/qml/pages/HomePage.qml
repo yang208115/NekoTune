@@ -18,6 +18,14 @@ Item {
     readonly property bool compact: shell.width < 1200
     readonly property var songs: controllers.library.songs.items
     readonly property var playlists: controllers.playlists.model.items
+    readonly property var navidrome: controllers && controllers.navidrome ? controllers.navidrome : null
+    readonly property bool navidromeConfigured: Boolean(navidrome && navidrome.configured)
+    readonly property var navidromeAlbums: navidrome ? (navidrome.homeAlbums || []).slice(0, 4) : []
+    readonly property string navidromeServerName: {
+        if (!navidrome || !navidrome.servers) return ""
+        const active = navidrome.servers.find(s => s.id === navidrome.activeServerId) || navidrome.servers[0]
+        return active ? String(active.name || active.base_url || "") : ""
+    }
     property string recentView: "added"
     readonly property var recentSongs: recentView === "played"
         ? songs.filter(song => Number.isFinite(Date.parse(String(song.last_played_at || ""))))
@@ -462,6 +470,117 @@ Item {
                         translator: page.translator
                         transport: page.transport
                         onOpenHistory: page.shell.navigate("history")
+                    }
+                }
+
+                // 5. Navidrome quick card (shown only when at least one Navidrome server is configured)
+                GlassCard {
+                    objectName: "homeNavidromeCard"
+                    visible: page.navidromeConfigured
+                    Layout.fillWidth: true
+                    Layout.columnSpan: page.compact ? 1 : 12
+                    Layout.preferredWidth: 1
+                    Layout.minimumWidth: 0
+                    implicitHeight: navidromeCol.implicitHeight + 36
+
+                    ColumnLayout {
+                        id: navidromeCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: 18
+                        spacing: 10
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+                            Glyph { kind: "navidrome"; size: 18; color: Theme.accentPrimary }
+                            Label {
+                                text: page.t("navidrome") + (page.navidromeServerName ? " · " + page.navidromeServerName : "")
+                                color: Theme.textPrimary
+                                font.pixelSize: Theme.fontDialogTitle
+                                font.weight: Font.DemiBold
+                                textFormat: Text.PlainText
+                            }
+                            Item { Layout.fillWidth: true }
+                            TextButton {
+                                objectName: "homeNavidromeRandomButton"
+                                text: page.t("navidrome_random_play")
+                                subtle: true
+                                enabled: page.transport.connected
+                                onClicked: if (page.navidrome) page.navidrome.playRandomNow(30)
+                            }
+                            TextButton {
+                                objectName: "homeNavidromeOpenButton"
+                                text: page.t("home_view_all") + " →"
+                                subtle: true
+                                subtleBg: "transparent"
+                                subtleBorder: "transparent"
+                                onClicked: page.shell.navigate("navidrome")
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 12
+                            visible: page.navidromeAlbums.length > 0
+                            Repeater {
+                                model: page.navidromeAlbums
+                                delegate: TextButton {
+                                    id: albumTile
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: 1
+                                    Layout.minimumWidth: 0
+                                    implicitHeight: 72
+                                    subtle: true
+                                    cornerRadius: Theme.glassRadiusSm
+                                    onClicked: {
+                                        if (page.navidrome)
+                                            page.navidrome.openAlbum(String(albumTile.modelData.id || ""), String(albumTile.modelData.server_id || ""))
+                                        page.shell.navigate("navidrome")
+                                    }
+                                    contentItem: RowLayout {
+                                        spacing: 10
+                                        CoverImage {
+                                            Layout.preferredWidth: 50
+                                            Layout.preferredHeight: 50
+                                            hasSong: true
+                                            source: String(albumTile.modelData.cover_url || "")
+                                        }
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            spacing: 2
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: String(albumTile.modelData.name || "")
+                                                color: Theme.textPrimary
+                                                font.weight: Font.DemiBold
+                                                elide: Text.ElideRight
+                                                textFormat: Text.PlainText
+                                            }
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: String(albumTile.modelData.artist || "")
+                                                color: Theme.textMuted
+                                                font.pixelSize: Theme.fontCaption
+                                                elide: Text.ElideRight
+                                                textFormat: Text.PlainText
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Label {
+                            Layout.fillWidth: true
+                            visible: page.navidromeAlbums.length === 0
+                            text: page.t("navidrome_home_ready_hint")
+                            color: Theme.textMuted
+                            font.pixelSize: Theme.fontCaption
+                        }
                     }
                 }
             }

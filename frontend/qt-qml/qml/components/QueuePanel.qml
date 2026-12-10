@@ -20,6 +20,7 @@ Item {
     property var appControllers: null
     property var hostWindow: null
     property var storage: null
+    property var navidrome: null
     property int exportingPlaylist: 0
     FolderDialog {
         id: exportFolder
@@ -206,6 +207,14 @@ Item {
             }
             TextButton { visible: Boolean(root.currentPlaylist); text: i18n.text("play_all", i18n.language); enabled: root.visibleItems.length > 0 && root.connected; onClicked: root.playAll() }
             TextButton { objectName: "playlistExport"; visible: Boolean(root.currentPlaylist) && root.storage !== null; text: i18n.text("storage_export", i18n.language); enabled: root.connected && root.storage && !root.storage.busy; onClicked: { root.exportingPlaylist = root.currentPlaylist; exportFolder.open() } }
+            TextButton {
+                objectName: "playlistSyncNavidrome"
+                visible: Boolean(root.currentPlaylist) && Boolean(root.navidrome && root.navidrome.configured)
+                text: i18n.text("navidrome_sync_to_remote", i18n.language)
+                subtle: true
+                enabled: root.connected && root.navidrome && !root.navidrome.syncRunning
+                onClicked: if (root.navidrome) root.navidrome.syncPlaylists([root.currentPlaylist], Boolean(root.navidrome.activeServerUploadConfigured), true)
+            }
             TextButton { visible: !root.compact; text: i18n.text("import_music", i18n.language); subtle: true; enabled: root.connected; onClicked: root.addRequested(root.currentPlaylist) }
             TextButton {
                 objectName: "clearQueueButton"
@@ -247,6 +256,12 @@ Item {
             }
         }
         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.glassBorder }
+        NavidromeSyncBanner {
+            Layout.fillWidth: true
+            navidrome: root.navidrome
+            translator: i18n
+            connected: root.connected
+        }
         Label { Layout.fillWidth: true; visible: Boolean(root.operationError); text: root.operationError; color: Theme.statusError; wrapMode: Text.WordWrap; textFormat: Text.PlainText }
         Rectangle {
             Layout.fillWidth: true

@@ -25,6 +25,7 @@ Item {
         anchors.bottomMargin: 4
         playlistController: page.controllers.playlists
         storage: page.controllers.storage || null
+        navidrome: page.controllers.navidrome || null
         queueController: page.controllers.queue
         playbackController: page.controllers.playback
         appControllers: page.controllers

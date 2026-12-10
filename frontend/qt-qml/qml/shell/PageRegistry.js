@@ -11,6 +11,7 @@ var pages = [
     {id: "home", title: "home", source: "pages/HomePage.qml", group: "primary"},
     {id: "history", title: "history", source: "pages/HistoryPage.qml", group: "secondary"},
     {id: "library", title: "local_music", source: "pages/LibraryPage.qml", group: "primary"},
+    {id: "navidrome", title: "navidrome", source: "pages/NavidromePage.qml", group: "primary"},
     {id: "music_sources", title: "music_sources", source: "pages/MusicSourcesPage.qml", group: "primary"},
     {id: "queue", title: "playlists", source: "pages/QueuePage.qml", group: "collection"},
     {id: "lyrics", title: "now_playing", source: "pages/LyricsPage.qml", group: "playing"},

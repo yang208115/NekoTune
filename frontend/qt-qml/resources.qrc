@@ -9,7 +9,12 @@
         <file>qml/shell/PageHost.qml</file>
         <file>qml/pages/ExtensionsPage.qml</file>
         <file>qml/pages/MusicSourcesPage.qml</file>
+        <file>qml/pages/NavidromePage.qml</file>
         <file>qml/components/ExtensionsPanel.qml</file>
+        <file>qml/components/NavidromeSettingsPanel.qml</file>
+        <file>qml/components/NavidromeAlbumGrid.qml</file>
+        <file>qml/components/NavidromeDetailView.qml</file>
+        <file>qml/components/NavidromeSyncBanner.qml</file>
         <file>qml/components/ChoiceField.qml</file>
         <file alias="qt/qml/NekoTune/qmldir">qml/sdk/qmldir</file>
         <file alias="qt/qml/NekoTune/plugins.qmltypes">qml/sdk/plugins.qmltypes</file>
