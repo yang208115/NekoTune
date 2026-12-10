@@ -579,11 +579,13 @@ class NavidromeTest final : public QObject {
         QCOMPARE(settings.activeServerId(), s1.value().id);
 
         // Password never appears in settings.json
-        QFile settingsFile(AppPaths::configFile(QStringLiteral("settings.json")));
-        QVERIFY(settingsFile.open(QIODevice::ReadOnly));
-        const QByteArray rawJson = settingsFile.readAll();
-        QVERIFY(!rawJson.contains("pw1"));
-        QVERIFY(!rawJson.contains("pw2"));
+        {
+            QFile settingsFile(AppPaths::configFile(QStringLiteral("settings.json")));
+            QVERIFY(settingsFile.open(QIODevice::ReadOnly));
+            const QByteArray rawJson = settingsFile.readAll();
+            QVERIFY(!rawJson.contains("pw1"));
+            QVERIFY(!rawJson.contains("pw2"));
+        }
 
         // Activate & remove
         QVERIFY(bool(settings.activate(s2.value().id)));
@@ -1044,9 +1046,11 @@ class NavidromeTest final : public QObject {
         QVERIFY(saved.value().upload.passwordSaved);
         QCOMPARE(settings.readUploadPassword(saved.value().id).value(), QStringLiteral("dav-secret"));
 
-        QFile settingsFile(AppPaths::configFile(QStringLiteral("settings.json")));
-        QVERIFY(settingsFile.open(QIODevice::ReadOnly));
-        QVERIFY(!settingsFile.readAll().contains("dav-secret"));
+        {
+            QFile settingsFile(AppPaths::configFile(QStringLiteral("settings.json")));
+            QVERIFY(settingsFile.open(QIODevice::ReadOnly));
+            QVERIFY(!settingsFile.readAll().contains("dav-secret"));
+        }
 
         // Preserves existing upload config when update omits upload
         NavidromeServerUpdate metadataOnly{saved.value().id, QStringLiteral("S1 Renamed"), QStringLiteral("https://nd.example.com"),
