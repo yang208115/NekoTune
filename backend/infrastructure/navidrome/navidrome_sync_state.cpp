@@ -107,7 +107,7 @@ QHash<QString, QString> NavidromeSyncState::load(const QString &serverId, const 
         return entries;
 
     const QJsonObject filesObj = root.value(QStringLiteral("files")).toObject();
-    for (auto it = filesObj.cbegin(); it != filesObj.cend(); ++it) {
+    for (auto it = filesObj.constBegin(); it != filesObj.constEnd(); ++it) {
         if (it.value().isString())
             entries.insert(it.key(), it.value().toString());
     }
